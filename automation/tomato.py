@@ -61,6 +61,7 @@ def process_workflow_settings(settings):
     settings = {entry["name"]: {"command"       : entry["command"],
                                 "args"          : entry["args"],
                                 "requires"      : entry.get("requires", None), # list of paths that must be set to run the step
+                                "foreach"       : entry.get("foreach", None),  # run this command once per item
                                 "invocation"    : None, # derived from command and args
                                 "output_dir"    : None, # basedir + name
                                 "status"        : None, # "done" or "skipped"
@@ -98,17 +99,23 @@ def get_nested_value(path, data_dict):
     except (KeyError, TypeError):
         return None
 
-def substitute_placeholders(text, context):
-    for pattern, value in context.items():
-        text = text.replace(pattern, value)
-    return text
+def substitute_subprocess_placeholders(args, context): 
+    # this is now a preprocessing on the entry["args"] before resolving values
+    if isinstance(args, str):
+        for pattern, value in context.items():
+            args = args.replace(pattern, value)
+        return args
+    if isinstance(args, dict):
+        return {key: substitute_subprocess_placeholders(value, context) for key, value in args.items()}
+    if isinstance(args, list):
+        return [substitute_subprocess_placeholders(value, context) for value in args]
+    return args
 
-def resolve_value(value, data_dict, str_context):
-    # regular input; replaces directories
-    if isinstance(value, str):
-        result  = substitute_placeholders(value, str_context)
+def resolve_value(value, data_dict):
+    result = value # default for other datatype (eg numbers)
+
     # input comes from an analysis
-    elif isinstance(value, dict):
+    if isinstance(value, dict):
         result = get_nested_value(value["from"], data_dict)
 
         # result not available, use default
@@ -120,23 +127,10 @@ def resolve_value(value, data_dict, str_context):
             # the obtained default value is still None
             if result is None: 
                 logger.warning(f"+ THIS MAY CAUSE SOME COMMANDS TO FAIL!")
-    # other datatype (eg numbers)
-    else: 
-        result = value
-    
+
     return result
 
-def parse_callable_arglist(args, workflow_data, str_context):
-    result = {}
-    for arg in args:
-        # each arg is always {name:value}
-        key, value = next(iter(arg.items()))
-        resolved = resolve_value(value, workflow_data, str_context)
-        result[key] = resolved
-            
-    return result
-
-def parse_subprocess_arglist(args, workflow_data, str_context):
+def resolve_subprocess_arguments(args, workflow_data):
     result = []
     for arg in args:
         # each arg is 1) flag:str or 2) {flag,value}:dict or 3) {value}:dict
@@ -147,7 +141,7 @@ def parse_subprocess_arglist(args, workflow_data, str_context):
             key, value = next(iter(arg.items()))
             # flag and value
             if key.startswith("-"):
-                resolved = resolve_value(value, workflow_data, str_context)
+                resolved = resolve_value(value, workflow_data)
                 # value    = [key, str(resolved)]
                 value = [key, *map(str, resolved)] if isinstance(resolved, list) else [key, str(resolved)] # handle lists as input
             # value only (dict)
@@ -206,6 +200,46 @@ def save_state(workflow_data, basedir, debug=False):
                                     print_as=None,
                                     filepath=os.path.join(basedir, "pipeline_data") if basedir else None)
 
+def run_command(name, args, tool, workflow_data, basedir, key="", item=None):
+    run_i = {"invocation": "",
+               "output_dir": None,
+            #    "input"     : None # if a record
+               "output"    : None}
+    
+    ## 1.1 output directory path
+    run_i["output_dir"] = os.path.join(basedir, name, key)
+    Path(run_i["output_dir"]).mkdir(parents=True, exist_ok=True)
+    logger.info("+ Output Directory  : " + run_i["output_dir"])
+
+    ## 1.2 prepare context
+    ctx_dir  = {"$OUTDIR": run_i["output_dir"], "$BASEDIR":basedir}
+    ctx_loop = ({"$INDEX": key, "$ITEM": str(item)} if key else {})
+    ctx = ctx_dir | ctx_loop
+
+    # 2. Subprocess
+    ## 2.1 resolve args
+    substituted_args = substitute_subprocess_placeholders(args=args, context=ctx)
+    resolved_args    = resolve_subprocess_arguments(args=substituted_args, workflow_data=workflow_data)
+
+    ## 2.2 prepare invocation
+    run_i["invocation"] = make_command(env      = tool.get("env"), 
+                                       cmd_path = tool["path"], 
+                                       args     = resolved_args)
+    logger.info("+ Invocation Command: " + " ".join(run_i["invocation"]))
+
+    ## 2.3 run
+    logger.info(f"Running...")
+    output = run_subprocess(name, run_i["invocation"], run_i["output_dir"])
+
+    ## 2.4 organize information 
+    if isinstance(output, dict) and output.keys() == {"input", "output"}:
+        run_i["input"]  = output["input"]
+        run_i["output"] = output["output"]
+    else:
+        run_i["output"] = output
+    
+    return run_i
+
 def run(workflow_data, toolbox_settings, basedir, debug=False):
     # For each entry in the workflow
     for name, entry in workflow_data["workflow"].items():
@@ -218,45 +252,16 @@ def run(workflow_data, toolbox_settings, basedir, debug=False):
         missing  = [path for path in requires if get_nested_value(path, workflow_data) is None]
         if missing:
             entry["status"] = "skipped"
-            logger.info(f"+ Step skipped. Missing: {', '.join(missing)}")
-            logger.info("-"*40)
+            logger.warning(f"+ Step skipped. Missing: {', '.join(missing)}")
+            logger.warning("-"*40)
             save_state(workflow_data, basedir, debug)
             continue
 
-        ## 1.1 output directory path
-        entry["output_dir"] = os.path.join(basedir, name)
-        Path(entry["output_dir"]).mkdir(parents=True, exist_ok=True)
-        logger.info("+ Output Directory  : " + entry["output_dir"])
-
-        ## 1.2 prepare context
-        ctx = {"$OUTDIR": entry["output_dir"], "$BASEDIR":basedir}
-
-        # 2. Subprocess
-        ## 2.1 resolve args
-        resolved_args = parse_subprocess_arglist(args=entry["args"], 
-                                                 workflow_data=workflow_data, 
-                                                 str_context=ctx)                                      
-
-        ## 2.2 get script name
-        cmd_name = entry["command"]
-        
-        ## 2.3 prepare invocation
-        entry["invocation"] = make_command(env      = toolbox_settings[cmd_name].get("env"), 
-                                           cmd_path = toolbox_settings[cmd_name]["path"], 
-                                           args     = resolved_args)
-        logger.info("+ Invocation Command: " + " ".join(entry["invocation"]))
-
-        ## 2.4 run
-        logger.info(f"Running...")
-        output = run_subprocess(name, entry["invocation"], entry["output_dir"])
-
-        ## 2.5 organize information 
-        if isinstance(output, dict) and output.keys() == {"input", "output"}:
-            entry["input"]  = output["input"]
-            entry["output"] = output["output"]
-        else:
-            entry["output"] = output
-
+        # 1.1 create directory; 2. resolve args and run
+        # here handling the obfuscation that run_command introduced
+        tool   = toolbox_settings[entry["command"]]
+        result = run_command(name, entry["args"], tool, workflow_data, basedir, key="", item=None)
+        entry.update(result)
         logger.info(f"+ Output: {entry['output']}")
 
         entry["status"] = "done"
