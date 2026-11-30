@@ -1,0 +1,49 @@
+input:
+  user:
+    job_pipeline: InitialModel/job019/job_pipeline.star
+
+workflow:
+  # Heterogeneous refinement setup, per class map of a RELION job.
+  # Run tomato from the RELION project folder: all paths are relative to it.
+  # Inputs (user config):
+  #   input.user: job_pipeline (e.g. InitialModel/job019/job_pipeline.star), align_threshold
+
+  ### 1. GET AB INITIO MRC FILE PATHS ###
+  - name: find_maps
+    command: get_relion_job_io
+    args:
+      - "--filepath": {from: input.user.job_pipeline}
+      - "--match"   : "*_class*.mrc"
+      - "--json"
+  # output: output_nodes (the class maps, in class order)
+
+  ### FOR EACH AB INITION VOLUME:
+  #### 2. ALIGNMENT ####
+  - name: align
+    command: relion_align_symmetry
+    foreach: workflow.find_maps.output.output_nodes
+    args:
+      - "--i"  : "$ITEM"
+      - "--o"  : "$OUTDIR/ref_class$INDEX.mrc"
+      - "--sym": "C1"
+      - "--apply_sym"
+
+  #### 3. MASK ####
+  - name: mask
+    command: deepmasc_contour
+    foreach: workflow.find_maps.output.output_nodes
+    args:
+      - "--input_map_path": $BASEDIR/align/$INDEX/ref_class$INDEX.mrc
+      - "--output_folder" : "$OUTDIR"
+      - "-a"
+      - "-p"
+  # output, per map: $BASEDIR/mask/<001, 002, ...>/prot_mask_final.mrc (DeepMASC prints no record)
+
+  #### 4. ESTIMATE SIZE ####
+  - name: size
+    command: size_estimation
+    foreach: workflow.find_maps.output.output_nodes
+    args:
+      - "--volume": "$BASEDIR/mask/$INDEX/prot_mask_final.mrc"
+      - "--json"
+  # output, per map: size.items.<001, 002, ...>.output.diameter_A

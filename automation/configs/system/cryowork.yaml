@@ -25,13 +25,17 @@ system:
       env : python_cryoem_tools
       path: /lustre1/emsystem/apps/cryoem_tools/automation/css_parameters.py
 
-  ### extra tools ###
-    python:
-      path: /lustre1/emsystem/apps/pyenv/versions/anaconda3-5.3.1/envs/cspa/bin/python
-      
+  ### relion tools ###
     relion_image_handler:
       path: /lustre1/emsystem/apps/relion-5.0.0/bin/relion_image_handler
 
+    relion_align_symmetry:
+      path: /lustre1/emsystem/apps/relion-5.0.0/bin/relion_align_symmetry
+
+  ### extra tools ###
+    python:
+      path: /lustre1/emsystem/apps/pyenv/versions/anaconda3-5.3.1/envs/cspa/bin/python
+    
     deepmasc_contour: 
       env : python_deepmasc
       path: /lustre1/emsystem/apps/DeepMASC_2026/DeepMASC/contour.py
