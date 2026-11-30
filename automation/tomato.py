@@ -258,11 +258,24 @@ def run(workflow_data, toolbox_settings, basedir, debug=False):
             continue
 
         # 1.1 create directory; 2. resolve args and run
-        # here handling the obfuscation that run_command introduced
         tool   = toolbox_settings[entry["command"]]
-        result = run_command(name, entry["args"], tool, workflow_data, basedir, key="", item=None)
-        entry.update(result)
-        logger.info(f"+ Output: {entry['output']}")
+
+        if entry["foreach"]:
+            items = get_nested_value(entry["foreach"], workflow_data)
+            if not isinstance(items, list) or not items:
+                raise ValueError(f"{entry['foreach']}: foreach needs a non-empty list")
+            entry["items"] = {}
+            for index, item in enumerate(items, start=1):
+                key = f"{index:03d}"
+                logger.info(f"+ Item {key}: {item}")
+                result = run_command(name, entry["args"], tool, workflow_data, basedir, key, item)
+                entry["items"][key] = {"item": item} | result
+                logger.info(f"+ Output: {result['output']}")
+                save_state(workflow_data, basedir, debug) 
+        else:
+            result = run_command(name, entry["args"], tool, workflow_data, basedir, key="", item=None)
+            entry.update(result)
+            logger.info(f"+ Output: {entry['output']}")
 
         entry["status"] = "done"
         logger.info("Done!")
