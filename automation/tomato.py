@@ -218,13 +218,14 @@ def run_command(name, args, tool, workflow_data, basedir, key="", item=None):
 
     # 2. Subprocess
     ## 2.1 resolve args
+    tool_args        = tool.get("args", []) # default tool args defined in the system.yaml
     substituted_args = substitute_subprocess_placeholders(args=args, context=ctx)
     resolved_args    = resolve_subprocess_arguments(args=substituted_args, workflow_data=workflow_data)
 
     ## 2.2 prepare invocation
     run_i["invocation"] = make_command(env      = tool.get("env"), 
                                        cmd_path = tool["path"], 
-                                       args     = resolved_args)
+                                       args     = tool_args+resolved_args)
     logger.info("+ Invocation Command: " + " ".join(run_i["invocation"]))
 
     ## 2.3 run
