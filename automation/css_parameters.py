@@ -80,6 +80,22 @@ class CSSParameters:
     def SS_comm_lbin_angpix(self):
         return self.need("lbin_pixel_size_A_per_px")
 
+    @property
+    def SS_comm_lbin_ref3d_path(self):
+        return self.need("lbin_reference_path")
+ 
+    @property
+    def SS_comm_lbin_ref3d_name(self):
+        return Path(self.need("lbin_reference_path")).name
+ 
+    @property
+    def SS_comm_lbin_mask3d_path(self):
+        return self.need("lbin_mask_path")
+ 
+    @property
+    def SS_comm_lbin_mask3d_name(self):
+        return Path(self.need("lbin_mask_path")).name
+
     ##### 030_GTF_Create_Stack #####
     @property
     def GTF_lbin_extract_mics_box(self):
