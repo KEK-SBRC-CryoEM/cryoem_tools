@@ -49,11 +49,25 @@ workflow:
   # output, per map: size.items.<001, 002, ...>.output.diameter_A
 
   ### 5. A COPY OF THE CS-SCHEMES ###
-  - name: scheme_copy
-    command: css_copy_scheme
+  - name: css
+    command: css_parameters
     foreach: workflow.find_maps.output.output_nodes
     args:
-      - "--template": "060_CSS_Clean_Stack_3D"
-      - "--copy"    : "060_CSS_Clean_Stack_3D_vol$INDEX"
+      - "--workflow"      : "setup_heterogeneous_refinement"
+      - "--copy_of"       : "060_CSS_Clean_Stack_3D"
+      - "--copy_index"    : "$INDEX"
+      - "--after_job"     : {from: workflow.find_maps.output.process}
+      - "--lbin_reference": "$BASEDIR/align/$INDEX/ref_class$INDEX.mrc"
+      - "--lbin_mask"     : "$BASEDIR/mask/$INDEX/prot_mask_final.mrc"
+      - "--output-dir"    : "$OUTDIR"
       - "--json"
-  # output, per map: scheme_copy.items.<001, 002, ...>.output.scheme (e.g. 060_CSS_Clean_Stack_3D_vol001)
+  # output, per map: css.items.<001, 002, ...>.output: scheme (060_CSS_Clean_Stack_3D_vol<001, 002, ...>)
+ 
+  ### 6. SCHEMES COPIES ###
+  - name: setup
+    command: css_setup_copies
+    args:
+      - "--plans": "$BASEDIR/css/*/css_parameters/css_parameters.json"
+      - "--json"
+  # output: copies.<060_CSS_Clean_Stack_3D_vol001, ...>: copy_of, settings
+

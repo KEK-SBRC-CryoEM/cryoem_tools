@@ -14,7 +14,8 @@ import postprocessing_rules as rules
 __myname__ = Path(__file__).stem
 logger = logging.getLogger(__myname__)
 
-INVALID = "<INVALID>" # value of a parameter that can't be computed (a warning says why)
+INVALID = "<INVALID>" 
+EXIT_FILE = "RELION_JOB_EXIT_SUCCESS" 
 
 class NotAvailable(Exception):
     """A value a parameter needs is not available."""
@@ -22,9 +23,7 @@ class NotAvailable(Exception):
 @dataclass
 class CSSParameters:
     """
-    CS-Schemes parameters, one property each.
-    The fields are the values they are computed from, all wired in the workflow: from the steps and from the user inputs.
-    A field that isn't given keeps its default; a parameter that needs a None field can't be computed.
+    CS-Schemes parameters.
     """
     # from the workflow steps
     lbin_pixel_size_A_per_px    : float | None = None # find_binning_factor, rank1
@@ -32,6 +31,8 @@ class CSSParameters:
     lbin_compatible_boxes_px    : list  | None = None # find_binning_factor, rank1: binned boxes compatible with the binning factor
     lbin_deloc_box_px           : int   | None = None # size_matters, at the binned pixel size
     particle_diameter_px        : float | None = None # size_estimation; 0 or None when unknown
+    lbin_reference_path         : str   | None = None # reference map at the binned pixel size
+    lbin_mask_path              : str   | None = None # its mask
     # from the user inputs
     particle_pixel_size_A_per_px: float | None = None
     micrograph_lower_bound_x    : int   = 0
@@ -43,7 +44,6 @@ class CSSParameters:
     padding_percentage          : float = 0
 
     def need(self, name):
-        """Value of a field; raises NotAvailable when it is None."""
         value = getattr(self, name)
         if value is None:
             raise NotAvailable(f"{name} is not available")
@@ -52,7 +52,6 @@ class CSSParameters:
     ### used by several parameters ###
     @property
     def lbin_boxes(self):
-        """Smallest compatible box that holds the delocalization box and is an even box on the micrographs."""
         compatible = np.asarray(self.need("lbin_compatible_boxes_px"))
         boxes      = extraction.compute_boxes(self.need("lbin_deloc_box_px"), self.need("lbin_binning_factor"), compatible)
         if boxes["rescaled_box"] is None:
@@ -61,7 +60,6 @@ class CSSParameters:
 
     @property
     def particle_pmd_A(self):
-        """Particle diameter with the user's padding [Å]."""
         if not self.need("particle_diameter_px"):
             raise NotAvailable("particle_diameter_px is 0 (unknown)")
         return rules.padding(self.particle_diameter_px, self.need("particle_pixel_size_A_per_px"),
@@ -116,6 +114,15 @@ class CSSParameters:
     def GTF_lbin_abinit3d_pmd(self):
         return self.particle_pmd_A
 
+    ##### 060_CSS_Clean_Stack_3D #####
+    @property
+    def CSS_lbin_center3d_wait_prev_proc(self):
+        return 1 if self.wait_folder else 0
+
+    @property
+    def CSS_lbin_center3d_prev_proc_exited(self):
+        return str(Path(self.wait_folder, EXIT_FILE))
+
 # the parameters each workflow writes, in the order of the CS-Schemes template
 WORKFLOWS = {
     "size_matters": ("SS_comm_class2d_pmd",
@@ -129,9 +136,13 @@ WORKFLOWS = {
                      "GTF_lbin_extract_parts_y_min",
                      "GTF_lbin_extract_parts_y_max",
                      "GTF_lbin_abinit3d_pmd"),
+    "setup_heterogeneous_refinement": ("SS_comm_lbin_ref3d_path",
+                                       "SS_comm_lbin_ref3d_name",
+                                       "SS_comm_lbin_mask3d_path",
+                                       "SS_comm_lbin_mask3d_name"),
 }
 
-def run(parameters, names):
+def run(parameters, names, copy_of=None, copy_index=None, after_job=None):
     # compute each parameter; if it cannot be computed, write "INVALID" and warning in the logs
     values = {}
     for name in names:
@@ -141,7 +152,14 @@ def run(parameters, names):
             logger.warning(f"{name}: not computed, {reason}")
             values[name] = INVALID
 
+    # when generating parameters on the fly (copiying from a pre-filled template)
     data = {}
+    if copy_of:
+        previous = f"Schemes/{copy_of}_vol{int(copy_index) - 1:0{len(copy_index)}d}" if int(copy_index) > 1 else after_job
+        data = {"CSS_lbin_center3d_wait_prev_proc"  : 1,
+                "CSS_lbin_center3d_prev_proc_exited": str(Path(previous, EXIT_FILE)),
+                "scheme"                            : f"{copy_of}_vol{copy_index}",
+                "copy_of"                           : copy_of}
     return values, data
 
 if __name__ == "__main__":
@@ -157,6 +175,8 @@ if __name__ == "__main__":
     parser.add_argument("--lbin_deloc_box",           type=int,            help="Box for the particle and its delocalized signal, at the binned pixel size [px] (size_matters)")
     parser.add_argument("--particle_diameter",        type=float,          help="Particle diameter [px], 0 if unknown (size_estimation)")
     parser.add_argument("--particle_pixel_size",      type=float,          help="Pixel size of the map the diameter was measured on [Å/px] (size_estimation)")
+    parser.add_argument("--lbin_reference",           type=str,            help="Reference map at the binned pixel size")
+    parser.add_argument("--lbin_mask",                type=str,            help="Mask of the reference map")
     # from the user inputs
     parser.add_argument("--micrograph_lower_bound_x", type=int,            help="Lowest x coordinate on the micrographs [px] (default: 0)")
     parser.add_argument("--micrograph_lower_bound_y", type=int,            help="Lowest y coordinate on the micrographs [px] (default: 0)")
@@ -165,6 +185,10 @@ if __name__ == "__main__":
     parser.add_argument("--padding_pixels",           type=float,          help="Padding of the particle diameter [px] (default: 0)")
     parser.add_argument("--padding_angstrom",         type=float,          help="Padding of the particle diameter [Å] (default: 0)")
     parser.add_argument("--padding_percentage",       type=float,          help="Padding of the particle diameter, as a fraction (default: 0)")
+    # a copy of a pre-filled scheme
+    parser.add_argument("--copy_of",                  type=str,            help="The pre-filled Scheme to copy from.")
+    parser.add_argument("--copy_index",               type=str,            help="Index of this copy (for multiple copies).")
+    parser.add_argument("--after_job",                type=str,            help="The scheme to wait for.")
 
     args = utils.cli.init_cli(__myname__, parser) # check the docstring for complete behavior; args.output_path is the resolved run directory
 
@@ -172,7 +196,7 @@ if __name__ == "__main__":
     inputs  = {"workflow": args.workflow,
                **{field.name: ... for field in fields(CSSParameters)}, # given, or the field's default
     }
-    outputs = {name: ... for name in WORKFLOWS[args.workflow]} # a value, or INVALID
+    outputs = {name: ... for name in WORKFLOWS[args.workflow]} # a value or INVALID
 
     ### 3. PREPROCESSING ###
     given = {"lbin_pixel_size_A_per_px"    : args.lbin_pixel_size,
@@ -187,7 +211,9 @@ if __name__ == "__main__":
              "micrograph_upper_bound_y"    : args.micrograph_upper_bound_y,
              "padding_pixels"              : args.padding_pixels,
              "padding_angstrom"            : args.padding_angstrom,
-             "padding_percentage"          : args.padding_percentage}
+             "padding_percentage"          : args.padding_percentage,
+             "lbin_reference_path"         : args.lbin_reference,
+             "lbin_mask_path"              : args.lbin_mask}
     parameters = CSSParameters(**{name: value for name, value in given.items() if value is not None}) # keep the default if not provided
     inputs.update(asdict(parameters))
 

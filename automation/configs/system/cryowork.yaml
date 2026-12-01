@@ -30,10 +30,10 @@ system:
       env : python_cryoem_tools
       path: /lustre1/emsystem/apps/cryoem_tools/automation/css_parameters.py
 
-    css_copy_scheme:
+    css_setup_copies:
       env : python_cryoem_tools
-      path: /lustre1/emsystem/apps/cryoem_tools/src/spa/analyses/css_copy_scheme.py
-      args: ["--schemer", "/lustre1/emsystem/apps/relion-5.0.0/bin/relion_schemer"]
+      path: /lustre1/emsystem/apps/cryoem_tools/automation/css_setup_copies.py
+      args: ["--schemer", "/lustre1/emsystem/apps/relion-5.0.0/bin/relion_schemer"] 
 
   ### relion tools ###
     relion_image_handler:
@@ -41,6 +41,9 @@ system:
 
     relion_align_symmetry:
       path: /lustre1/emsystem/apps/relion-5.0.0/bin/relion_align_symmetry
+
+    relion_schemer:
+      path: /lustre1/emsystem/apps/relion-5.0.0/bin/relion_schemer
 
   ### extra tools ###
     python:
