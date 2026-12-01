@@ -237,6 +237,7 @@ if __name__ == "__main__":
     logger.info(f"Computing the CS-Schemes parameters of {inputs['workflow']}...")
     values, data = run(parameters, WORKFLOWS[inputs["workflow"]])
     outputs.update(values)
+    outputs.update(data)
 
     ### 5. POSTPROCESSING ###
     # save I/O
