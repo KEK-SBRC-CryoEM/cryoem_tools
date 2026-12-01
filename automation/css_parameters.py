@@ -235,7 +235,7 @@ if __name__ == "__main__":
 
     ### 4. MAIN ###
     logger.info(f"Computing the CS-Schemes parameters of {inputs['workflow']}...")
-    values, data = run(parameters, WORKFLOWS[inputs["workflow"]])
+    values, data = run(parameters, WORKFLOWS[inputs["workflow"]], args.copy_of, args.copy_index, args.after_job)
     outputs.update(values)
     outputs.update(data)
 
