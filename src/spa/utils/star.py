@@ -1,3 +1,4 @@
+import os
 import shlex
 import logging
 from pathlib import Path
@@ -8,6 +9,12 @@ __myname__ = Path(__file__).stem
 logger = logging.getLogger(__myname__)
 
 # reference: https://relion.readthedocs.io/en/release-3.1/Reference/Conventions.html#star-format
+
+
+def add_quotes(value) -> str:
+    """Add quotes for empty values or values separated by space."""
+    text = str(value)
+    return f'"{text}"' if not text or any(character.isspace() for character in text) else text
 
 def read_table(filepath:str, table:str) -> pd.DataFrame:
     """
@@ -55,3 +62,27 @@ def read_table(filepath:str, table:str) -> pd.DataFrame:
     if pairs:                                                          # one row for a table without loop_
         return pd.DataFrame([pairs])
     return pd.DataFrame(rows, columns=labels)
+
+
+def write_tables(filepath:str, tables:dict[str, pd.DataFrame]) -> None:
+    """
+    Write tables to a STAR file (RELION).
+    This file is first written to <filepath>.tmp to prevent RELION from reading an incomplete file.
+
+    Parameters
+    ----------
+    filepath : str
+        Path to the STAR file
+    tables : dict[str, pandas.DataFrame]
+        Table key:name -> value:table
+
+    """
+    lines = []
+    for table, data in tables.items():
+        lines += ["", "data_" + table.removeprefix("data_"), "", "loop_"]
+        lines += [f"_{label} #{i}" for i, label in enumerate(data.columns, start=1)]
+        lines += ["\t".join(add_quotes(value) for value in row) for row in data.itertuples(index=False)]
+        lines.append("")
+    Path(f"{filepath}.tmp").write_text("\n".join(lines) + "\n")
+    os.replace(f"{filepath}.tmp", filepath)
+
