@@ -1,7 +1,7 @@
 import logging
 import sys, os
 
-def configure_logging(verbose=False, output_directory=None, capture_warnings=False):
+def configure_logging(verbose=False, output_directory=None, capture_warnings=False, stream=sys.stderr):
     """
     Configure application-wide logging behavior.
 
@@ -24,6 +24,10 @@ def configure_logging(verbose=False, output_directory=None, capture_warnings=Fal
         into the logging system. If False, warnings use the default
         behavior. Default is False.
 
+    stream : file object, optional
+        Where the terminal logs go. Default is sys.stderr; a RELION External
+        job uses sys.stdout, which RELION appends to the job's run.out.
+
     Notes
     -----
     This function should be called once at the application entry point
@@ -43,7 +47,7 @@ def configure_logging(verbose=False, output_directory=None, capture_warnings=Fal
     handlers = []
 
     # terminal handler
-    terminal_handler = logging.StreamHandler(sys.stderr)
+    terminal_handler = logging.StreamHandler(stream)
     terminal_handler.setLevel(level)
     handlers.append(terminal_handler)
 
