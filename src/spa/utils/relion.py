@@ -31,6 +31,10 @@ def get_job_status(job:str) -> str | None:
             return status
     return None
 
+def get_job_option(job:str, label:str) -> str:
+    options = star.read_table(job + "job.star", "joboptions_values")
+    return options.loc[options["rlnJobOptionVariable"] == label, "rlnJobOptionValue"].iloc[0]
+
 def edit_job_header(job:str, label:str, value:str) -> None:
     """
     Edit the job.star header (table "data_job"), the available fields are: "rlnJobTypeLabel", "rlnJobIsContinue", "rlnJobIsTomo".
