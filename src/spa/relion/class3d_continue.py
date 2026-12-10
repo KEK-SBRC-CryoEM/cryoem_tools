@@ -171,4 +171,3 @@ if __name__ == "__main__":
     utils.relion.write_exit_file(this_job, status)
     sys.exit(0 if status == "SUCCESS" else 1)
 
-
