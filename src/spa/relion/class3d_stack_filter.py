@@ -38,7 +38,7 @@ def keep_all(context:types.SimpleNamespace) -> tuple[set[str], bool, dict]:
         Information to be recorded in the details star file: {"dropped_class": 3}
     """
     particles_to_drop  = set()
-    suggest_next_cycle = False
+    suggest_next_cycle = True
     data               = {}
     return particles_to_drop, suggest_next_cycle, data
 
