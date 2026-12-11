@@ -110,7 +110,7 @@ def filter_rows(filepath:str, output:str, table:str, label:str, drop:set[str]) -
 
     """
     table_name = "data_" + table.removeprefix("data_")
-    rows_total_n = rows_kept_n = 0
+    n_rows_total = n_rows_kept = 0
     labels, column, in_table = [], None, False
     with open(filepath) as file, open(f"{output}.tmp", "w") as copy:
         for line in file:
@@ -121,13 +121,13 @@ def filter_rows(filepath:str, output:str, table:str, label:str, drop:set[str]) -
                 labels.append(words[0][1:])                            # append to the column list
                 column = labels.index(label) if label in labels else None
             elif in_table and column is not None and words and not words[0].startswith("#"): # if we are in the table of interest, have read the columns, and it is not a comment
-                rows_total_n += 1
+                n_rows_total += 1
                 if words[column] in drop: # ignore line in the drop list
                     continue
-                rows_kept_n += 1
+                n_rows_kept += 1
             copy.write(line) # copy line not in the drop list
 
     os.replace(f"{output}.tmp", output) # make the file available only at the end
-    return rows_total_n, rows_kept_n
+    return n_rows_total, n_rows_kept
 
 
