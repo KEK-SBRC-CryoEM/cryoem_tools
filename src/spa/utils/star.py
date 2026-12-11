@@ -10,7 +10,6 @@ logger = logging.getLogger(__myname__)
 
 # reference: https://relion.readthedocs.io/en/release-3.1/Reference/Conventions.html#star-format
 
-
 def add_quotes(value) -> str:
     """Add quotes for empty values or values separated by space."""
     text = str(value)
@@ -63,7 +62,6 @@ def read_table(filepath:str, table:str) -> pd.DataFrame:
         return pd.DataFrame([pairs])
     return pd.DataFrame(rows, columns=labels)
 
-
 def write_tables(filepath:str, tables:dict[str, pd.DataFrame]) -> None:
     """
     Write tables to a STAR file (RELION).
@@ -85,4 +83,51 @@ def write_tables(filepath:str, tables:dict[str, pd.DataFrame]) -> None:
         lines.append("")
     Path(f"{filepath}.tmp").write_text("\n".join(lines) + "\n")
     os.replace(f"{filepath}.tmp", filepath)
+
+def filter_rows(filepath:str, output:str, table:str, label:str, drop:set[str]) -> tuple[int, int]:
+    """
+    Copy a STAR file (RELION) while filtering rows from the 'table' that have the 'label' with a value in 'drop'. 
+    This procedure is done one line at a time to prevent large memory usage.
+    The file is made available only when the filtering is finished.
+
+    Parameters
+    ----------
+    filepath : str
+        Path to the STAR file
+    output : str
+        Path to the copy
+    table : str
+        Table name
+    label : str
+        Label of the values to match (column name)
+    drop : set[str]
+        Set of values to remove
+
+    Returns
+    -------
+    tuple[int, int]
+        Total number of rows in the original file, and number of rows in the copied file
+
+    """
+    table_name = "data_" + table.removeprefix("data_")
+    rows_total_n = rows_kept_n = 0
+    labels, column, in_table = [], None, False
+    with open(filepath) as file, open(f"{output}.tmp", "w") as copy:
+        for line in file:
+            words = shlex.split(line) if '"' in line else line.split() # prevent split within quotes
+            if len(words) == 1 and words[0].startswith("data_"):       # check if this line is the start of a table
+                in_table = words[0] == table_name                      # and flag if it is the table of interest
+            elif in_table and words and words[0].startswith("_"):      # check if this line is a column name
+                labels.append(words[0][1:])                            # append to the column list
+                column = labels.index(label) if label in labels else None
+            elif in_table and column is not None and words and not words[0].startswith("#"): # if we are in the table of interest, have read the columns, and it is not a comment
+                rows_total_n += 1
+                if words[column] in drop: # ignore line in the drop list
+                    continue
+                rows_kept_n += 1
+            copy.write(line) # copy line not in the drop list
+
+    os.replace(f"{output}.tmp", output) # make the file available only at the end
+    return rows_total_n, rows_kept_n
+
 
