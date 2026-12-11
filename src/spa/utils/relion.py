@@ -5,6 +5,8 @@ import logging
 import subprocess
 from pathlib import Path
 
+import pandas as pd
+
 from . import star
 
 __myname__ = Path(__file__).stem
@@ -138,4 +140,11 @@ def write_exit_file(job:str, status:str) -> None:
     """Write the exit file RELION_JOB_EXIT_<status>. Available status: {"SUCCESS", "FAILURE" or "ABORTED"}."""
     Path(job + EXIT_PREFIX + status).touch()
 
+def write_output_nodes(job:str, nodes:dict[str, str]) -> None:
+    """
+    Create RELION_OUTPUT_NODES.star with table called 'data_output_nodes' and columns '_rlnPipeLineNodeName' and '_rlnPipeLineNodeType'.
 
+    Reference: https://relion.readthedocs.io/en/latest/Reference/Using-RELION.html#functionality-of-the-executable-script
+    """
+    table = pd.DataFrame({"rlnPipeLineNodeName": list(nodes), "rlnPipeLineNodeTypeLabel": list(nodes.values())})
+    star.write_tables(job + "RELION_OUTPUT_NODES.star", {"output_nodes": table})
