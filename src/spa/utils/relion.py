@@ -144,7 +144,7 @@ def write_exit_file(job:str, status:str) -> None:
 
 def write_output_nodes(job:str, nodes:dict[str, str]) -> None:
     """
-    Create RELION_OUTPUT_NODES.star with table called 'data_output_nodes' and columns '_rlnPipeLineNodeName' and '_rlnPipeLineNodeType'.
+    Create RELION_OUTPUT_NODES.star with table called 'data_output_nodes' and columns '_rlnPipeLineNodeName' and '_rlnPipeLineNodeTypeLabel'.
 
     Reference: https://relion.readthedocs.io/en/latest/Reference/Using-RELION.html#functionality-of-the-executable-script
     """
