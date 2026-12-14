@@ -17,32 +17,42 @@ DETAILS_STAR_FILE       = "class3d_stack_filter_details.star"
 PARTICLES_STAR_FILE     = "particles.star"       # output file: filtered particle stack
 SUGGEST_NEXT_CYCLE_FILE = "suggest_next_cycle"   # output file: request another filtering cycle
 
-def keep_all(context:types.SimpleNamespace) -> tuple[set[str], bool, dict]:
-    """
-    Placeholder.
 
-    Parameters
-    ----------
-    context : types.SimpleNamespace
-        stack       : the particle stack to filter: "Select/jobNNN/particles.star"
-        class3d_job : the Class3D job folder      : "Class3D/jobNNN/"
-        this_job    : this External job's folder  : "External/jobNNN/"
+##### Rules #####
+def select_particles_worst_resolution(particles_current_df:pd.DataFrame, classes_df:pd.DataFrame) -> pd.Series:
+    """Select all particles of the classes with the worst resolution."""
+    worst = classes_df.index[classes_df["resolution"] == classes_df["resolution"].max()]
+    return particles_current_df["rlnClassNumber"].isin(worst)
 
-    Returns
-    -------
-    particles_to_drop : set[str]
-        The rlnImageName of every particle to drop
-    suggest_next_cycle : bool
-        Whether the rule suggests another cycle
-    data : dict
-        Information to be recorded in the details star file: {"dropped_class": 3}
-    """
-    particles_to_drop  = set()
-    suggest_next_cycle = True
-    data               = {}
-    return particles_to_drop, suggest_next_cycle, data
+def select_particles_smallest_class(particles_current_df:pd.DataFrame, classes_df:pd.DataFrame) -> pd.Series:
+    """Select all particles of the classes with the smallest number of particles."""
+    smallest = classes_df.index[classes_df["n_particles"] == classes_df["n_particles"].min()]
+    return particles_current_df["rlnClassNumber"].isin(smallest)
+
+def select_particles_low_resolution(particles_current_df:pd.DataFrame, classes_df:pd.DataFrame, max_resolution:float) -> pd.Series:
+    """Select all particles of the classes where its resolution is worse than max_resolution (Å)."""
+    return particles_current_df["rlnClassNumber"].isin(classes_df.index[classes_df["resolution"] > max_resolution])
+
+def select_particles_low_fraction(particles_current_df:pd.DataFrame, classes_df:pd.DataFrame, min_percent:float) -> pd.Series:
+    """Select all particles of the classes where its percentage number of particles is lower than  min_percent."""
+    percent = 100 * classes_df["n_particles"] / classes_df["n_particles"].sum()
+    return particles_current_df["rlnClassNumber"].isin(classes_df.index[percent < min_percent])
+
+##### Filter #####
+def make_particle_class_information(particles_current_df:pd.DataFrame, model_classes_df:pd.DataFrame) -> pd.DataFrame:
+    """Resolution and number of particles of every class; row k of model_classes_df is class k."""
+    numbers = pd.Index(range(1, len(model_classes_df) + 1), name="class")
+    return pd.DataFrame({"resolution" : model_classes_df["rlnEstimatedResolution"].astype(float).to_numpy(), # lower is better (Å)
+                         "n_particles": particles_current_df["rlnClassNumber"].value_counts().reindex(numbers, fill_value=0).to_numpy()}, index=numbers)
 
 def run(in_parts:str, class3d_job:str, this_job:str) -> str:
+    # todo: rules given by cli argument
+    RULES = [(select_particles_worst_resolution, {}),
+            (select_particles_smallest_class  , {}),
+            #  (select_particles_low_resolution  , {"max_resolution": 15}), 
+            #  (select_particles_low_fraction    , {"min_percent": 3})
+            ]
+
     # 1. guards and validation
     if os.path.exists(this_job + SUGGEST_NEXT_CYCLE_FILE): # an ealier run request for another cycle
         os.remove(this_job + SUGGEST_NEXT_CYCLE_FILE)
@@ -51,43 +61,73 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
     if not os.path.isfile(in_parts):
         raise ValueError(f"--in_parts {in_parts}: no such file")
 
-    # 2. apply the rule to decide which particles to drop
-    rule = keep_all # the only rule for now
-    context = types.SimpleNamespace(stack=in_parts, class3d_job=class3d_job, this_job=this_job)
-    logger.info(f"Filtering {in_parts} with {rule.__name__}")
-    particles_to_drop, suggest_next_cycle, data = rule(context)
+    # 2. load data.star and model.star from the last class3d iteration
+    nr_iter              = int(utils.relion.get_job_option(class3d_job, "nr_iter"))
+    particles_current_df = utils.star.read_table(f"{class3d_job}run_it{nr_iter:03d}_data.star", "particles")
+    model_classes_df     = utils.star.read_table(f"{class3d_job}run_it{nr_iter:03d}_model.star", "model_classes")
 
-    # 3. filter and write the star file
-    n_particles_total, n_particles_kept = utils.star.filter_rows(in_parts, this_job + PARTICLES_STAR_FILE, "particles", "rlnImageName", particles_to_drop)
+    particles_current_df["rlnClassNumber"] = particles_current_df["rlnClassNumber"].astype(int)
+
+    table_stack_filter_classes = make_particle_class_information(particles_current_df, model_classes_df)
+    logger.info(f"Iteration {nr_iter} of {class3d_job}, classes:\n" + table_stack_filter_classes.to_string())
+
+    # 3. apply rules
+    particles_kept_df, records = particles_current_df, []
+    for step, (rule, options) in enumerate(RULES, start=1):
+        classes_df = make_particle_class_information(particles_kept_df, model_classes_df)
+        classes_df = classes_df[classes_df["n_particles"] > 0] # ignore empty classes
+        selected   = rule(particles_kept_df, classes_df, **options)
+        record = {"step"               : step,
+                  "rule"               : rule.__name__,
+                  "options"            : " ".join(f"{name}={value}" for name, value in options.items()) or "none",
+                  "classes"            : ",".join(map(str, sorted(set(particles_kept_df.loc[selected, "rlnClassNumber"])))) or "none",
+                  "n_particles_dropped": int(selected.sum())}
+        records.append(record)
+        logger.info(f"Rule {step}, {record['rule']} ({record['options']}): {record['n_particles_dropped']} particles to drop, classes: {record['classes']}")
+        particles_kept_df = particles_kept_df[~selected]
+
+    particles_to_drop  = set(particles_current_df["rlnImageName"]) - set(particles_kept_df["rlnImageName"])
+    suggest_next_cycle = len(particles_to_drop) > 0 and len(particles_kept_df) > 0
+
+    # 4. filter and write the star file
+    n_particles_total, n_particles_kept = utils.star.filter_rows(input_filepath=in_parts, output_filepath=this_job+PARTICLES_STAR_FILE, 
+                                                                 table="particles", label="rlnImageName", drop=particles_to_drop)
     n_particles_dropped = n_particles_total - n_particles_kept
+
     if n_particles_total == 0:
         raise ValueError(f"{in_parts}: no particles (data_particles with rlnImageName)")
     if n_particles_kept == 0:
-        raise ValueError(f"{rule.__name__} dropped every particle of {in_parts}")
+        logger.warning(f"Every particle of {in_parts} was dropped")
     if n_particles_dropped < len(particles_to_drop):
         logger.warning(f"Of the {len(particles_to_drop)} particles to drop, {len(particles_to_drop) - n_particles_dropped} are not in {in_parts}")
 
-    # 4. output files
-    # details star file: information and metrics from the rule
+    # 5. output files
     table_stack_filter_general = pd.DataFrame([{"class3d_job"        : class3d_job,
-                                                 "in_parts"           : in_parts,
-                                                 "rule"               : rule.__name__,
-                                                 "n_particles_total"  : n_particles_total,
-                                                 "n_particles_dropped": n_particles_dropped,
-                                                 "n_particles_kept"   : n_particles_kept,
-                                                 "suggest_next_cycle" : int(suggest_next_cycle),
-                                                 **data}])
-    utils.star.write_tables(this_job + DETAILS_STAR_FILE, {"stack_filter_general": table_stack_filter_general})
+                                                "in_parts"           : in_parts,
+                                                "iteration"          : nr_iter,
+                                                "rules"              : ",".join(rule.__name__ for rule, _ in RULES) or "none",
+                                                "n_particles_total"  : n_particles_total,
+                                                "n_particles_dropped": n_particles_dropped,
+                                                "n_particles_kept"   : n_particles_kept,
+                                                "suggest_next_cycle" : int(suggest_next_cycle)}])
+    table_stack_filter_rules = pd.DataFrame(records, columns=["step", "rule", "options", "classes", "n_particles_dropped"])
+    utils.star.write_tables(this_job + DETAILS_STAR_FILE, {"stack_filter_general": table_stack_filter_general,
+                                                           "stack_filter_classes": table_stack_filter_classes.reset_index(),
+                                                           "stack_filter_rules"  : table_stack_filter_rules})
 
-    # particles star file: filtered stack
+    # new particles star file
     utils.relion.write_output_nodes(this_job, {this_job + PARTICLES_STAR_FILE: "ParticleGroupMetadata.star.relion"})
 
     # suggest next cycle
     if suggest_next_cycle:
         Path(this_job + SUGGEST_NEXT_CYCLE_FILE).touch()
 
-    logger.info(f"Done! {n_particles_total} particles in total, {n_particles_dropped} dropped, {n_particles_kept} kept; "
-                f"{'next cycle suggested' if suggest_next_cycle else 'no next cycle suggested'}")
+    logger.info(f"Total number of particles      : {n_particles_total}")
+    logger.info(f"+ Number of dropped particles  : {n_particles_dropped}")
+    logger.info(f"+ Number of reamining particles: {n_particles_kept}")
+    logger.info(f"+ Suggest another filtering cycle? {'Yes' if suggest_next_cycle else 'No'}")
+    logger.info(f"Done!")
+
     return "SUCCESS"
 
 if __name__ == "__main__":

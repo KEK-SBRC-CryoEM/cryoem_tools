@@ -84,7 +84,7 @@ def write_tables(filepath:str, tables:dict[str, pd.DataFrame]) -> None:
     Path(f"{filepath}.tmp").write_text("\n".join(lines) + "\n")
     os.replace(f"{filepath}.tmp", filepath)
 
-def filter_rows(filepath:str, output:str, table:str, label:str, drop:set[str]) -> tuple[int, int]:
+def filter_rows(input_filepath:str, output_filepath:str, table:str, label:str, drop:set[str]) -> tuple[int, int]:
     """
     Copy a STAR file (RELION) while filtering rows from the 'table' that have the 'label' with a value in 'drop'. 
     This procedure is done one line at a time to prevent large memory usage.
@@ -92,9 +92,9 @@ def filter_rows(filepath:str, output:str, table:str, label:str, drop:set[str]) -
 
     Parameters
     ----------
-    filepath : str
+    input_filepath : str
         Path to the STAR file
-    output : str
+    output_filepath : str
         Path to the copy
     table : str
         Table name
@@ -112,7 +112,7 @@ def filter_rows(filepath:str, output:str, table:str, label:str, drop:set[str]) -
     table_name = "data_" + table.removeprefix("data_")
     n_rows_total = n_rows_kept = 0
     labels, column, in_table = [], None, False
-    with open(filepath) as file, open(f"{output}.tmp", "w") as copy:
+    with open(input_filepath) as file, open(f"{output_filepath}.tmp", "w") as copy:
         for line in file:
             words = shlex.split(line) if '"' in line else line.split() # prevent split within quotes
             if len(words) == 1 and words[0].startswith("data_"):       # check if this line is the start of a table
@@ -127,7 +127,7 @@ def filter_rows(filepath:str, output:str, table:str, label:str, drop:set[str]) -
                 n_rows_kept += 1
             copy.write(line) # copy line not in the drop list
 
-    os.replace(f"{output}.tmp", output) # make the file available only at the end
+    os.replace(f"{output_filepath}.tmp", output_filepath) # make the file available only at the end
     return n_rows_total, n_rows_kept
 
 
