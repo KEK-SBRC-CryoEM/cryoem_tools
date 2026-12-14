@@ -19,8 +19,10 @@ JOB_HEADER  = ("rlnJobTypeLabel", "rlnJobIsContinue", "rlnJobIsTomo") # job.star
 
 ##### Jobs and job.star #####
 def get_job_folder(path:str) -> str:
-    path = os.path.dirname(path)
-    return path if path.endswith("/") else path + "/"
+    parts = Path(path).parts
+    if Path(path).is_absolute() or len(parts) < 2:
+        raise ValueError(f"Path should be relative to the project directory (<JobType>/jobNNN/)! Received {path}")
+    return f"{parts[0]}/{parts[1]}/"
 
 def get_job_type(job:str) -> str:
     """The job's type read from its job.star."""

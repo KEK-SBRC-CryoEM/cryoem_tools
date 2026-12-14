@@ -80,7 +80,7 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
     utils.star.write_tables(this_job + DETAILS_STAR_FILE, {"stack_filter_general": table_stack_filter_general})
 
     # particles star file: filtered stack
-    utils.relion.write_output_nodes(this_job, {this_job + "ParticleGroupMetadata.star.relion"})
+    utils.relion.write_output_nodes(this_job, {this_job + PARTICLES_STAR_FILE: "ParticleGroupMetadata.star.relion"})
 
     # suggest next cycle
     if suggest_next_cycle:
@@ -111,8 +111,8 @@ if __name__ == "__main__":
 
     ### 2. MAIN ###
     this_job    = utils.relion.get_job_folder(args.o)
-    class3d_job = utils.relion.get_job_folder(args.class3d_job)
     try:
+        class3d_job = utils.relion.get_job_folder(args.class3d_job)
         status = run(args.in_parts, class3d_job, this_job)
     except Exception:
         traceback.print_exc()
