@@ -80,7 +80,7 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
     utils.star.write_tables(this_job + DETAILS_STAR_FILE, {"stack_filter_general": table_stack_filter_general})
 
     # particles star file: filtered stack
-    utils.relion.write_output_nodes(this_job, {this_job + PARTICLES_STAR_FILE: utils.relion.PARTICLES_NODE})
+    utils.relion.write_output_nodes(this_job, {this_job + "ParticleGroupMetadata.star.relion"})
 
     # suggest next cycle
     if suggest_next_cycle:
