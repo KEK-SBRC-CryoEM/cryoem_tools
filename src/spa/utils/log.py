@@ -25,8 +25,7 @@ def configure_logging(verbose=False, output_directory=None, capture_warnings=Fal
         behavior. Default is False.
 
     stream : file object, optional
-        Where the terminal logs go. Default is sys.stderr; a RELION External
-        job uses sys.stdout, which RELION appends to the job's run.out.
+        Default is sys.stderr. Change to sys.stdout when running the script as a RELION External job.
 
     Notes
     -----
