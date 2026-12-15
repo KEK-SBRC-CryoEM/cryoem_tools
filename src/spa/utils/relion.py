@@ -5,6 +5,8 @@ import logging
 import subprocess
 from pathlib import Path
 
+import pandas as pd
+
 from . import star
 
 __myname__ = Path(__file__).stem
@@ -17,8 +19,10 @@ JOB_HEADER  = ("rlnJobTypeLabel", "rlnJobIsContinue", "rlnJobIsTomo") # job.star
 
 ##### Jobs and job.star #####
 def get_job_folder(path:str) -> str:
-    path = os.path.dirname(path)
-    return path if path.endswith("/") else path + "/"
+    parts = Path(path).parts
+    if Path(path).is_absolute() or len(parts) < 2:
+        raise ValueError(f"Path should be relative to the project directory (<JobType>/jobNNN/)! Received {path}")
+    return f"{parts[0]}/{parts[1]}/"
 
 def get_job_type(job:str) -> str:
     """The job's type read from its job.star."""
@@ -138,4 +142,11 @@ def write_exit_file(job:str, status:str) -> None:
     """Write the exit file RELION_JOB_EXIT_<status>. Available status: {"SUCCESS", "FAILURE" or "ABORTED"}."""
     Path(job + EXIT_PREFIX + status).touch()
 
+def write_output_nodes(job:str, nodes:dict[str, str]) -> None:
+    """
+    Create RELION_OUTPUT_NODES.star with table called 'data_output_nodes' and columns '_rlnPipeLineNodeName' and '_rlnPipeLineNodeTypeLabel'.
 
+    Reference: https://relion.readthedocs.io/en/latest/Reference/Using-RELION.html#functionality-of-the-executable-script
+    """
+    table = pd.DataFrame({"rlnPipeLineNodeName": list(nodes), "rlnPipeLineNodeTypeLabel": list(nodes.values())})
+    star.write_tables(job + "RELION_OUTPUT_NODES.star", {"output_nodes": table})

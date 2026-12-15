@@ -160,8 +160,8 @@ if __name__ == "__main__":
 
     ### 2. MAIN ###
     this_job    = utils.relion.get_job_folder(args.o)
-    class3d_job = utils.relion.get_job_folder(args.class3d_job)
     try:
+        class3d_job = utils.relion.get_job_folder(args.class3d_job)
         offset_factor = float(args.offset_factor) if args.offset_factor else None
         status = run(class3d_job, this_job, args.pipeliner, args.n_continues, args.n_iterations_per_continue, offset_factor,
                      args.offset_range_default, args.offset_step_default, args.offset_factor_step)
