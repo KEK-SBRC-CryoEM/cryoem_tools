@@ -40,7 +40,7 @@ def select_particles_low_fraction(particles_current_df:pd.DataFrame, classes_df:
 
 ##### Filter #####
 def make_particle_class_information(particles_current_df:pd.DataFrame, model_classes_df:pd.DataFrame) -> pd.DataFrame:
-    """Resolution and number of particles of every class; row k of model_classes_df is class k."""
+    """Make a DataFrame with resolution and number of particles per class, one class per row."""
     numbers = pd.Index(range(1, len(model_classes_df) + 1), name="class")
     return pd.DataFrame({"resolution" : model_classes_df["rlnEstimatedResolution"].astype(float).to_numpy(), # lower is better (Å)
                          "n_particles": particles_current_df["rlnClassNumber"].value_counts().reindex(numbers, fill_value=0).to_numpy()}, index=numbers)
@@ -48,7 +48,7 @@ def make_particle_class_information(particles_current_df:pd.DataFrame, model_cla
 def run(in_parts:str, class3d_job:str, this_job:str) -> str:
     # todo: rules given by cli argument
     RULES = [(select_particles_worst_resolution, {}),
-            (select_particles_smallest_class  , {}),
+            # (select_particles_smallest_class  , {}),
             #  (select_particles_low_resolution  , {"max_resolution": 15}), 
             #  (select_particles_low_fraction    , {"min_percent": 3})
             ]
