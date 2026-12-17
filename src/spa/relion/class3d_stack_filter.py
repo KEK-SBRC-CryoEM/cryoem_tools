@@ -1,6 +1,5 @@
 import os
 import sys
-import types
 import logging
 import argparse
 import traceback
@@ -69,24 +68,48 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
     particles_current_df["rlnClassNumber"] = particles_current_df["rlnClassNumber"].astype(int)
 
     table_stack_filter_classes = make_particle_class_information(particles_current_df, model_classes_df)
-    logger.info(f"Iteration {nr_iter} of {class3d_job}, classes:\n" + table_stack_filter_classes.to_string())
+    logger.info(f"Reading iteration {nr_iter} of {class3d_job}:\n" + table_stack_filter_classes.to_string())
 
     # 3. apply rules
-    particles_kept_df, records = particles_current_df, []
+    classes_df   = table_stack_filter_classes[table_stack_filter_classes["n_particles"] > 0] # ignore empty classes
+    selected_any = pd.Series(False, index=particles_current_df.index)
+    records      = []
     for step, (rule, options) in enumerate(RULES, start=1):
-        classes_df = make_particle_class_information(particles_kept_df, model_classes_df)
-        classes_df = classes_df[classes_df["n_particles"] > 0] # ignore empty classes
-        selected   = rule(particles_kept_df, classes_df, **options)
-        record = {"step"               : step,
-                  "rule"               : rule.__name__,
-                  "options"            : " ".join(f"{name}={value}" for name, value in options.items()) or "none",
-                  "classes"            : ",".join(map(str, sorted(set(particles_kept_df.loc[selected, "rlnClassNumber"])))) or "none",
-                  "n_particles_dropped": int(selected.sum())}
-        records.append(record)
-        logger.info(f"Rule {step}, {record['rule']} ({record['options']}): {record['n_particles_dropped']} particles to drop, classes: {record['classes']}")
-        particles_kept_df = particles_kept_df[~selected]
+        options_text = " ".join(f"{name}={value}" for name, value in options.items()) or "none"
+        logger.info(f"Applying rule {rule.__name__} with options: {options_text}")
 
-    particles_to_drop  = set(particles_current_df["rlnImageName"]) - set(particles_kept_df["rlnImageName"])
+        # apply the rule
+        selected = rule(particles_current_df, classes_df, **options)
+
+        # summarize per class
+        selected_per_class = particles_current_df.loc[selected, "rlnClassNumber"].value_counts().sort_index()
+
+        # information for the star file
+        records.append({"step"               : step,
+                        "rule"               : rule.__name__,
+                        "options"            : options_text,
+                        "classes"            : ",".join(map(str, selected_per_class.index)) or "none",
+                        "n_particles_to_drop": int(selected.sum())})
+
+        for class_number, n_particles in selected_per_class.items():
+            logger.info(f"Selecting {n_particles} particles of class {class_number} to drop")
+        if selected_per_class.empty:
+            logger.info("Selecting nothing to drop")
+
+        for class_number, n_particles in selected_per_class.items():
+            logger.info(f"Selecting {n_particles} particles of class {class_number}")
+        if selected_per_class.empty:
+            logger.info("Selecting nothing")
+
+        selected_any |= selected
+
+    # drop the particles any rule selected
+    dropped_per_class = particles_current_df.loc[selected_any, "rlnClassNumber"].value_counts().sort_index()
+    for class_number, n_particles in dropped_per_class.items():
+        logger.info(f"Dropping {n_particles} particles of class {class_number}")
+
+    particles_kept_df  = particles_current_df[~selected_any]
+    particles_to_drop  = set(particles_current_df.loc[selected_any, "rlnImageName"])
     suggest_next_cycle = len(particles_to_drop) > 0 and len(particles_kept_df) > 0
 
     # 4. filter and write the star file
@@ -110,7 +133,7 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
                                                 "n_particles_dropped": n_particles_dropped,
                                                 "n_particles_kept"   : n_particles_kept,
                                                 "suggest_next_cycle" : int(suggest_next_cycle)}])
-    table_stack_filter_rules = pd.DataFrame(records, columns=["step", "rule", "options", "classes", "n_particles_dropped"])
+    table_stack_filter_rules = pd.DataFrame(records, columns=["step", "rule", "options", "classes", "n_particles_to_drop"])
     utils.star.write_tables(this_job + DETAILS_STAR_FILE, {"stack_filter_general": table_stack_filter_general,
                                                            "stack_filter_classes": table_stack_filter_classes.reset_index(),
                                                            "stack_filter_rules"  : table_stack_filter_rules})
@@ -124,7 +147,7 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
 
     logger.info(f"Total number of particles      : {n_particles_total}")
     logger.info(f"+ Number of dropped particles  : {n_particles_dropped}")
-    logger.info(f"+ Number of reamining particles: {n_particles_kept}")
+    logger.info(f"+ Number of remaining particles: {n_particles_kept}")
     logger.info(f"+ Suggest another filtering cycle? {'Yes' if suggest_next_cycle else 'No'}")
     logger.info(f"Done!")
 
@@ -159,5 +182,4 @@ if __name__ == "__main__":
         status = "FAILURE"
     utils.relion.write_exit_file(this_job, status)
     sys.exit(0 if status == "SUCCESS" else 1)
-
 
