@@ -1,7 +1,7 @@
 import logging
 import sys, os
 
-def configure_logging(verbose=False, output_directory=None, capture_warnings=False, stream=sys.stderr):
+def configure_logging(verbose=False, output_directory=None, capture_warnings=False, relion=False):
     """
     Configure application-wide logging behavior.
 
@@ -24,8 +24,10 @@ def configure_logging(verbose=False, output_directory=None, capture_warnings=Fal
         into the logging system. If False, warnings use the default
         behavior. Default is False.
 
-    stream : file object, optional
-        Default is sys.stderr. Change to sys.stdout when running the script as a RELION External job.
+    relion : bool, optional
+            If True, log as a RELION External job:
+                - everything to stdout (run.out); and
+                - errors to stderr (run.err).
 
     Notes
     -----
@@ -45,10 +47,22 @@ def configure_logging(verbose=False, output_directory=None, capture_warnings=Fal
 
     handlers = []
 
-    # terminal handler
-    terminal_handler = logging.StreamHandler(stream)
-    terminal_handler.setLevel(level)
-    handlers.append(terminal_handler)
+    # RELION External job
+    if relion:
+        # relion writes to run.out 
+        out_handler = logging.StreamHandler(sys.stdout)
+        out_handler.setLevel(level)
+        handlers.append(out_handler)
+
+        # relion writes to run.err
+        error_handler = logging.StreamHandler(sys.stderr)
+        error_handler.setLevel(logging.ERROR)
+        handlers.append(error_handler)
+    else:
+        # terminal handler
+        terminal_handler = logging.StreamHandler(sys.stderr)
+        terminal_handler.setLevel(level)
+        handlers.append(terminal_handler)
 
     # file handler
     if output_directory:
