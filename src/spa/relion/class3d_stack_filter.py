@@ -14,10 +14,10 @@ logger = logging.getLogger(__myname__)
 
 DETAILS_STAR_FILE       = "class3d_stack_filter_details.star"
 STOP_DETAILS_STAR_FILE  = "class3d_stack_filter_stop_details.star"
-PARTICLES_STAR_FILE     = "particles.star"       # output file: filtered particle stack
-SUGGEST_NEXT_CYCLE_FILE = "suggest_next_cycle"   # output file: request another filtering cycle
-MYFILES = (PARTICLES_STAR_FILE, SUGGEST_NEXT_CYCLE_FILE, DETAILS_STAR_FILE, STOP_DETAILS_STAR_FILE, "RELION_OUTPUT_NODES.star") 
-
+PARTICLES_STAR_FILE     = "particles.star"                         # output file: filtered particle stack
+PARTICLES_INITIALMODEL_STAR_FILE = "particles_initialmodel.star"   # output file: filtered InitialModel particle stack
+SUGGEST_NEXT_CYCLE_FILE = "suggest_next_cycle"                     # output file: request another filtering cycle
+MYFILES = (PARTICLES_STAR_FILE, PARTICLES_INITIALMODEL_STAR_FILE, SUGGEST_NEXT_CYCLE_FILE, DETAILS_STAR_FILE, STOP_DETAILS_STAR_FILE, "RELION_OUTPUT_NODES.star") 
 
 ##### Filter rules #####
 def select_particles_worst_resolution(particles_current_df:pd.DataFrame, classes_df:pd.DataFrame) -> pd.Series:
@@ -62,6 +62,27 @@ def read_postprocess_information(postprocess_job:str) -> pd.Series:
     return pd.Series({"final_resolution": float(general_df["rlnFinalResolution"].iloc[0]),
                       "nyquist"         : fsc_df["rlnAngstromResolution"].astype(float).min()})
 
+def get_particle_stacks(class3d_job:str) -> dict[str, str]:
+    class3d_stack    = utils.relion.get_job_option(class3d_job, "fn_img")
+    initialmodel_job = utils.relion.get_job_folder(utils.relion.get_job_option(class3d_job, "fn_ref"))
+
+    if utils.relion.get_job_type(initialmodel_job) != "relion.initialmodel":
+        raise ValueError(f"{class3d_job}job.star: fn_ref is not from an InitialModel job ({initialmodel_job})")
+    initialmodel_stack = utils.relion.get_job_option(initialmodel_job, "fn_img")
+
+    particle_stacks = {PARTICLES_STAR_FILE: class3d_stack}
+
+    # check it is the same stack
+    if initialmodel_stack != class3d_stack:
+        particle_stacks[PARTICLES_INITIALMODEL_STAR_FILE] = initialmodel_stack
+
+    # check if the files actually exist
+    for stack in particle_stacks.values():
+        if not os.path.isfile(stack):
+            raise ValueError(f"{stack}: no such file")
+
+    return particle_stacks
+
 ##### Main #####
 def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:str) -> bool:
     # todo: rules given by cli argument
@@ -103,16 +124,18 @@ def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:
                                                                 "stop_rules"  : table_stop_rules})
     return stop
 
-def keep_stack(in_parts:str, this_job:str) -> str:
+def keep_stack(class3d_job:str, this_job:str) -> str:
     logger.info("Skipping stack filtering...")
-    n_particles_total, _ = utils.star.filter_rows(input_filepath=in_parts, output_filepath=this_job+PARTICLES_STAR_FILE,
-                                                  table="particles", label="rlnImageName", drop=set())
-    utils.relion.write_output_nodes(this_job, {this_job + PARTICLES_STAR_FILE: "ParticleGroupMetadata.star.relion"})
-    logger.info("+ Particle stack copied from the previous iteration.")
+    particle_stacks = get_particle_stacks(class3d_job)
+    for output_file, stack in particle_stacks.items():
+        n_particles_total, _ = utils.star.filter_rows(input_filepath=stack, output_filepath=this_job+output_file,
+                                                      table="particles", label="rlnImageName", drop=set())
+        # logger.info(f"+ {n_particles_total} particles copied from {stack} to {this_job + output_file}")
+    utils.relion.write_output_nodes(this_job, {this_job + output_file: "ParticleGroupMetadata.star.relion" for output_file in particle_stacks})
     logger.info("Done!")
     return "SUCCESS"
 
-def run(in_parts:str, class3d_job:str, this_job:str) -> str:
+def run(class3d_job:str, this_job:str) -> str:
     logger.info("Filtering stack... ")
     # todo: rules given by cli argument
     FILTER_RULES = [(select_particles_worst_resolution, {}),
@@ -121,11 +144,8 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
             #  (select_particles_low_fraction    , {"min_percent": 3})
             ]
 
-    # 1. guards and validation
-    if utils.relion.get_job_type(class3d_job) != "relion.class3d":
-        raise ValueError(f"{class3d_job}job.star is not a Class3D job.star (_rlnJobTypeLabel relion.class3d)")
-    if not os.path.isfile(in_parts):
-        raise ValueError(f"--in_parts {in_parts}: no such file")
+    # 1. get particle stacks (class3d and initial model)
+    particle_stacks = get_particle_stacks(class3d_job)
 
     # 2. load data.star and model.star from the last class3d iteration
     nr_iter              = int(utils.relion.get_job_option(class3d_job, "nr_iter"))
@@ -163,11 +183,6 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
         if selected_per_class.empty:
             logger.info("Selecting nothing to drop")
 
-        for class_number, n_particles in selected_per_class.items():
-            logger.info(f"Selecting {n_particles} particles of class {class_number}")
-        if selected_per_class.empty:
-            logger.info("Selecting nothing")
-
         selected_any |= selected
 
     # drop the particles any rule selected
@@ -180,41 +195,46 @@ def run(in_parts:str, class3d_job:str, this_job:str) -> str:
     suggest_next_cycle = len(particles_to_drop) > 0 and len(particles_kept_df) > 0
 
     # 4. filter and write the star file
-    n_particles_total, n_particles_kept = utils.star.filter_rows(input_filepath=in_parts, output_filepath=this_job+PARTICLES_STAR_FILE, 
-                                                                 table="particles", label="rlnImageName", drop=particles_to_drop)
-    n_particles_dropped = n_particles_total - n_particles_kept
+    stack_records = []
+    for output_file, stack in particle_stacks.items():
+        n_particles_total, n_particles_kept = utils.star.filter_rows(input_filepath=stack, output_filepath=this_job+output_file,
+                                                                     table="particles", label="rlnImageName", drop=particles_to_drop)
+        n_particles_dropped = n_particles_total - n_particles_kept
 
-    if n_particles_total == 0:
-        raise ValueError(f"{in_parts}: no particles (data_particles with rlnImageName)")
-    if n_particles_kept == 0:
-        logger.warning(f"Every particle of {in_parts} was dropped")
-    if n_particles_dropped < len(particles_to_drop):
-        logger.warning(f"Of the {len(particles_to_drop)} particles to drop, {len(particles_to_drop) - n_particles_dropped} are not in {in_parts}")
+        if n_particles_total == 0:
+            raise ValueError(f"{stack}: no particles (data_particles with rlnImageName)")
+        if n_particles_kept == 0:
+            logger.warning(f"Every particle of {stack} was dropped")
+        if output_file == PARTICLES_STAR_FILE and n_particles_dropped < len(particles_to_drop): # warning only for class3d input stack
+            logger.warning(f"Of the {len(particles_to_drop)} particles to drop, {len(particles_to_drop) - n_particles_dropped} are not in {stack}")
+
+        stack_records.append({"stack"              : stack,
+                              "output"             : this_job + output_file,
+                              "n_particles_total"  : n_particles_total,
+                              "n_particles_dropped": n_particles_dropped,
+                              "n_particles_kept"   : n_particles_kept})
+        logger.info(f"{this_job + output_file}: {n_particles_total} particles in total, {n_particles_dropped} dropped, {n_particles_kept} kept")
+
 
     # 5. output files
-    table_stack_filter_general = pd.DataFrame([{"class3d_job"        : class3d_job,
-                                                "in_parts"           : in_parts,
-                                                "iteration"          : nr_iter,
-                                                "rules"              : ",".join(rule.__name__ for rule, _ in FILTER_RULES) or "none",
-                                                "n_particles_total"  : n_particles_total,
-                                                "n_particles_dropped": n_particles_dropped,
-                                                "n_particles_kept"   : n_particles_kept,
-                                                "suggest_next_cycle" : int(suggest_next_cycle)}])
+    table_stack_filter_general = pd.DataFrame([{"class3d_job"       : class3d_job,
+                                                "iteration"         : nr_iter,
+                                                "rules"             : ",".join(rule.__name__ for rule, _ in FILTER_RULES) or "none",
+                                                "suggest_next_cycle": int(suggest_next_cycle)}])
+    table_stack_filter_stacks = pd.DataFrame(stack_records, columns=["stack", "output", "n_particles_total", "n_particles_dropped", "n_particles_kept"])
     table_stack_filter_rules = pd.DataFrame(records, columns=["step", "rule", "options", "classes", "n_particles_to_drop"])
     utils.star.write_tables(this_job + DETAILS_STAR_FILE, {"stack_filter_general": table_stack_filter_general,
+                                                           "stack_filter_stacks" : table_stack_filter_stacks,
                                                            "stack_filter_classes": table_stack_filter_classes.reset_index(),
                                                            "stack_filter_rules"  : table_stack_filter_rules})
 
     # new particles star file
-    utils.relion.write_output_nodes(this_job, {this_job + PARTICLES_STAR_FILE: "ParticleGroupMetadata.star.relion"})
+    utils.relion.write_output_nodes(this_job, {this_job + output_file: "ParticleGroupMetadata.star.relion" for output_file in particle_stacks})
 
     # suggest next cycle
     if suggest_next_cycle:
         Path(this_job + SUGGEST_NEXT_CYCLE_FILE).touch()
 
-    logger.info(f"Total number of particles      : {n_particles_total}")
-    logger.info(f"+ Number of dropped particles  : {n_particles_dropped}")
-    logger.info(f"+ Number of remaining particles: {n_particles_kept}")
     logger.info(f"+ Suggest another filtering cycle? {'Yes' if suggest_next_cycle else 'No'}")
     logger.info(f"Done!")
 
@@ -224,7 +244,6 @@ if __name__ == "__main__":
     ### 1. CLI setup ###
     parser = argparse.ArgumentParser(description=("Filter a particle stack after a Class3D job.\n"), formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("--o", "--output-dir", type=str, required=True, help="The External job's folder: RELION passes External/jobNNN/")
-    parser.add_argument("--in_parts",          type=str, required=True, help="The particle stack to clean, e.g. the one the Class3D job used")
     parser.add_argument("--class3d_job",       type=str, required=True, help="The Class3D job folder, e.g. Class3D/jobNNN/")
     parser.add_argument("--postprocess_job",          type=str, required=True, help="Current PostProcess job folder, e.g. PostProcess/jobNNN/")
     parser.add_argument("--previous_postprocess_job", type=str, nargs="?", const="", default="", help="Previous PostProcess job folder.") 
@@ -254,10 +273,9 @@ if __name__ == "__main__":
         postprocess_job          = utils.relion.get_job_folder(args.postprocess_job)
         previous_postprocess_job = utils.relion.get_job_folder(args.previous_postprocess_job) if args.previous_postprocess_job else None
         if check_stop(postprocess_job, previous_postprocess_job, this_job):
-            logger.info("No Improvement detected.")
-            status = keep_stack(args.in_parts, this_job)
+            status = keep_stack(class3d_job, this_job)
         else:
-            status = run(args.in_parts, class3d_job, this_job)
+            status = run(class3d_job, this_job)
     except Exception:
         traceback.print_exc()
         status = "FAILURE"
