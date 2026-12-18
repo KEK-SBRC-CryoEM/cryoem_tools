@@ -112,7 +112,7 @@ def keep_stack(in_parts:str, this_job:str) -> str:
     logger.info("Done!")
     return "SUCCESS"
 
-def run(in_parts:str, class3d_job:str, postprocess_job:str, previous_postprocess_job:str|None, this_job:str) -> str:
+def run(in_parts:str, class3d_job:str, this_job:str) -> str:
     logger.info("Filtering stack... ")
     # todo: rules given by cli argument
     FILTER_RULES = [(select_particles_worst_resolution, {}),
