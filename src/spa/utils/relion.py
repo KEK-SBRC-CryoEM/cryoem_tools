@@ -69,6 +69,11 @@ def edit_job_header(job:str, label:str, value:str) -> None:
     os.replace(path + ".tmp", path)
     logger.info(f"+ {path} data_job: _{label} {', '.join(match)} -> {value}")
 
+##### Continue mode #####
+def check_continue_mode(this_job:str, file_list:list[str]) -> bool:
+    """Check if already there is any of the files this script genereates."""
+    return any(os.path.exists(this_job + filename) for filename in file_list)
+
 ##### relion_pipeliner calls #####
 def edit_job_option(pipeliner:str, job:str, label:str, value:str) -> None:
     """Edit the job.star file using relion_pipeliner --editJob <job> --editOption <option> --editValue <value>."""
