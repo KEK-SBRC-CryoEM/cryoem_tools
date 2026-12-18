@@ -170,7 +170,7 @@ if __name__ == "__main__":
             utils.relion.write_exit_file(utils.relion.get_job_folder(o), "FAILURE")
         raise
 
-    utils.log.configure_logging(verbose=True, stream=sys.stdout)
+    utils.log.configure_logging(verbose=True, relion=True)
 
     ### 2. MAIN ###
     this_job    = utils.relion.get_job_folder(args.o)
