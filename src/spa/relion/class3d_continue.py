@@ -55,8 +55,6 @@ def run_continue(pipeliner:str, this_job:str, class3d_job:str, row:pd.Series, sc
 
 def run(class3d_job:str, this_job:str, pipeliner:str, n_continues:int, n_iterations_per_continue:int, offset_factor:float|None, offset_range_default:float, offset_step_default:float, offset_factor_step:float) -> str:
     # 1. Guards and validation
-    if utils.relion.get_job_type(class3d_job) != "relion.class3d":
-        raise ValueError(f"{class3d_job}job.star is not a Class3D job.star (_rlnJobTypeLabel relion.class3d)")
     if n_continues < 0 or n_iterations_per_continue < 1:
         raise ValueError(f"--n_continues must be ≥ 0 and --n_iterations_per_continue ≥ 1, got {n_continues} and {n_iterations_per_continue}")
     if offset_factor is not None and np.round(offset_factor) < 1:
@@ -161,7 +159,7 @@ if __name__ == "__main__":
     ### 2. MAIN ###
     this_job    = utils.relion.get_job_folder(args.o)
     try:
-        class3d_job = utils.relion.get_job_folder(args.class3d_job)
+        class3d_job = utils.relion.assert_job_type(utils.relion.get_job_folder(args.class3d_job), "relion.class3d")
         offset_factor = float(args.offset_factor) if args.offset_factor else None
         status = run(class3d_job, this_job, args.pipeliner, args.n_continues, args.n_iterations_per_continue, offset_factor,
                      args.offset_range_default, args.offset_step_default, args.offset_factor_step)

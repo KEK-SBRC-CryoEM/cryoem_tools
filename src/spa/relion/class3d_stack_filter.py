@@ -65,6 +65,7 @@ def read_postprocess_information(postprocess_job:str) -> pd.Series:
 def get_particle_stacks(class3d_job:str) -> dict[str, str]:
     class3d_stack    = utils.relion.get_job_option(class3d_job, "fn_img")
     initialmodel_job = utils.relion.get_job_folder(utils.relion.get_job_option(class3d_job, "fn_ref"))
+    utils.relion.assert_job_type(initialmodel_job, "relion.initialmodel")
 
     if utils.relion.get_job_type(initialmodel_job) != "relion.initialmodel":
         raise ValueError(f"{class3d_job}job.star: fn_ref is not from an InitialModel job ({initialmodel_job})")
@@ -269,9 +270,9 @@ if __name__ == "__main__":
         sys.exit(1)
 
     try:
-        class3d_job              = utils.relion.get_job_folder(args.class3d_job)
-        postprocess_job          = utils.relion.get_job_folder(args.postprocess_job)
-        previous_postprocess_job = utils.relion.get_job_folder(args.previous_postprocess_job) if args.previous_postprocess_job else None
+        class3d_job              = utils.relion.assert_job_type(utils.relion.get_job_folder(args.class3d_job), "relion.class3d")
+        postprocess_job          = utils.relion.assert_job_type(utils.relion.get_job_folder(args.postprocess_job), "relion.postprocess")
+        previous_postprocess_job = utils.relion.assert_job_type(utils.relion.get_job_folder(args.previous_postprocess_job), "relion.postprocess") if args.previous_postprocess_job else None
         if check_stop(postprocess_job, previous_postprocess_job, this_job):
             status = keep_stack(class3d_job, this_job)
         else:

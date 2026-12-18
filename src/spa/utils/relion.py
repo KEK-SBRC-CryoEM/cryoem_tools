@@ -69,6 +69,12 @@ def edit_job_header(job:str, label:str, value:str) -> None:
     os.replace(path + ".tmp", path)
     logger.info(f"+ {path} data_job: _{label} {', '.join(match)} -> {value}")
 
+def assert_job_type(job:str, job_type:str) -> str:
+    """Assert job.star's _rlnJobTypeLabel == job_type."""
+    if get_job_type(job) != job_type:
+        raise ValueError(f"{job}job.star: _rlnJobTypeLabel is {get_job_type(job)}, expected {job_type}")
+    return job
+
 ##### Continue mode #####
 def check_continue_mode(this_job:str, file_list:list[str]) -> bool:
     """Check if already there is any of the files this script genereates."""
