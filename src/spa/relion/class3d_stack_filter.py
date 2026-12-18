@@ -66,7 +66,7 @@ def read_postprocess_information(postprocess_job:str) -> pd.Series:
 def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:str) -> bool:
     # todo: rules given by cli argument
     STOP_RULES = [(stop_reached_nyquist, {}),
-                  (stop_no_improvement , {"margin": 0.0})
+                  (stop_no_improvement , {"tolerance": 0.0})
                  ]
 
     # 1. guards and validation
