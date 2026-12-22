@@ -86,6 +86,7 @@ def get_particle_stacks(class3d_job:str) -> dict[str, str]:
 
 ##### Main #####
 def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:str) -> bool:
+    logger.info("CHECK STOP RULES")
     # todo: rules given by cli argument
     STOP_RULES = [(stop_reached_nyquist, {}),
                   (stop_no_improvement , {"tolerance": 0.0})
@@ -100,15 +101,15 @@ def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:
     postprocess_current  = read_postprocess_information(postprocess_job)
     postprocess_previous = read_postprocess_information(previous_postprocess_job) if previous_postprocess_job else None
     previous_text = f"{postprocess_previous['final_resolution']:g} Å" if postprocess_previous is not None else "none"
-    logger.info(f"Final resolution {postprocess_current['final_resolution']:g} Å vs previous {previous_text}, with Nyquist at {postprocess_current['nyquist']:g} Å")
+    logger.info(f"+ Final resolution {postprocess_current['final_resolution']:g} Å vs previous {previous_text}, with Nyquist at {postprocess_current['nyquist']:g} Å")
 
     # 3. apply every stop rule: stop if any rule is true
     stop, records = False, []
     for step, (rule, options) in enumerate(STOP_RULES, start=1):
         options_text = " ".join(f"{name}={value}" for name, value in options.items()) or "none"
-        logger.info(f"Applying stop rule {rule.__name__} with options: {options_text}")
+        logger.info(f"+ Checking stop rule {rule.__name__} with options: {options_text}")
         rule_stop = bool(rule(postprocess_current, postprocess_previous, **options))
-        logger.info(f"Stop: {'yes' if rule_stop else 'no'}")
+        logger.info(f"+ + Stop? {'Yes' if rule_stop else 'No'}")
         records.append({"step": step, "rule": rule.__name__, "options": options_text, "stop": int(rule_stop)})
         stop = stop or rule_stop
 
@@ -137,7 +138,7 @@ def keep_stack(class3d_job:str, this_job:str) -> str:
     return "SUCCESS"
 
 def run(class3d_job:str, this_job:str) -> str:
-    logger.info("Filtering stack... ")
+    logger.info("FILTERING STACK")
     # todo: rules given by cli argument
     FILTER_RULES = [(select_particles_worst_resolution, {}),
             # (select_particles_smallest_class  , {}),
@@ -156,7 +157,7 @@ def run(class3d_job:str, this_job:str) -> str:
     particles_current_df["rlnClassNumber"] = particles_current_df["rlnClassNumber"].astype(int)
 
     table_stack_filter_classes = make_particle_class_information(particles_current_df, model_classes_df)
-    logger.info(f"Reading iteration {nr_iter} of {class3d_job}:\n" + table_stack_filter_classes.to_string())
+    logger.info(f"+ Reading iteration {nr_iter} of {class3d_job}:\n" + table_stack_filter_classes.to_string())
 
     # 3. apply rules
     classes_df   = table_stack_filter_classes[table_stack_filter_classes["n_particles"] > 0] # ignore empty classes
@@ -164,7 +165,7 @@ def run(class3d_job:str, this_job:str) -> str:
     records      = []
     for step, (rule, options) in enumerate(FILTER_RULES, start=1):
         options_text = " ".join(f"{name}={value}" for name, value in options.items()) or "none"
-        logger.info(f"Applying rule {rule.__name__} with options: {options_text}")
+        logger.info(f"+ Applying rule {rule.__name__} with options: {options_text}")
 
         # apply the rule
         selected = rule(particles_current_df, classes_df, **options)
@@ -180,16 +181,17 @@ def run(class3d_job:str, this_job:str) -> str:
                         "n_particles_to_drop": int(selected.sum())})
 
         for class_number, n_particles in selected_per_class.items():
-            logger.info(f"Selecting {n_particles} particles of class {class_number} to drop")
+            logger.info(f"+ + {n_particles} particles selected of class {class_number}.")
         if selected_per_class.empty:
-            logger.info("Selecting nothing to drop")
+            logger.info(f"+ + 0 particles selected.")
 
         selected_any |= selected
 
     # drop the particles any rule selected
+    logger.info(f"+ Dropping selected particles...")
     dropped_per_class = particles_current_df.loc[selected_any, "rlnClassNumber"].value_counts().sort_index()
     for class_number, n_particles in dropped_per_class.items():
-        logger.info(f"Dropping {n_particles} particles of class {class_number}")
+        logger.info(f"+ + {n_particles} particles of class {class_number}")
 
     particles_kept_df  = particles_current_df[~selected_any]
     particles_to_drop  = set(particles_current_df.loc[selected_any, "rlnImageName"])
@@ -205,9 +207,9 @@ def run(class3d_job:str, this_job:str) -> str:
         if n_particles_total == 0:
             raise ValueError(f"{stack}: no particles (data_particles with rlnImageName)")
         if n_particles_kept == 0:
-            logger.warning(f"Every particle of {stack} was dropped")
+            logger.warning(f"+ Every particle of {stack} was dropped")
         if output_file == PARTICLES_STAR_FILE and n_particles_dropped < len(particles_to_drop): # warning only for class3d input stack
-            logger.warning(f"Of the {len(particles_to_drop)} particles to drop, {len(particles_to_drop) - n_particles_dropped} are not in {stack}")
+            logger.warning(f"+ Of the {len(particles_to_drop)} particles to drop, {len(particles_to_drop) - n_particles_dropped} are not in {stack}")
 
         stack_records.append({"stack"              : stack,
                               "output"             : this_job + output_file,
