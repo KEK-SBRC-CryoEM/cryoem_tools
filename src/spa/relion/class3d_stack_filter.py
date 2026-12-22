@@ -91,8 +91,6 @@ def get_particle_stacks(class3d_job:str) -> dict[str, str]:
     initialmodel_job = utils.relion.get_job_folder(utils.relion.get_job_option(class3d_job, "fn_ref"))
     utils.relion.assert_job_type(initialmodel_job, "relion.initialmodel")
 
-    if utils.relion.get_job_type(initialmodel_job) != "relion.initialmodel":
-        raise ValueError(f"{class3d_job}job.star: fn_ref is not from an InitialModel job ({initialmodel_job})")
     initialmodel_stack = utils.relion.get_job_option(initialmodel_job, "fn_img")
 
     particle_stacks = {PARTICLES_STAR_FILE: class3d_stack}
@@ -116,18 +114,13 @@ def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:
                   (stop_no_improvement , {"tolerance": 0.0})
                  ]
 
-    # 1. guards and validation
-    for job in [postprocess_job, previous_postprocess_job]:
-        if job and utils.relion.get_job_type(job) != "relion.postprocess":
-            raise ValueError(f"{job}job.star is not a PostProcess job.star (_rlnJobTypeLabel relion.postprocess)")
-
-    # 2. read the final resolution and Nyquist of both PostProcess jobs
+    # 1. read the final resolution and Nyquist of both PostProcess jobs
     postprocess_current  = read_postprocess_information(postprocess_job)
     postprocess_previous = read_postprocess_information(previous_postprocess_job) if previous_postprocess_job else None
     previous_text = f"{postprocess_previous['final_resolution']:g} Å" if postprocess_previous is not None else "none"
     logger.info(f"+ Final resolution {postprocess_current['final_resolution']:g} Å vs previous {previous_text}, with Nyquist at {postprocess_current['nyquist']:g} Å")
 
-    # 3. apply every stop rule: stop if any rule is true
+    # 2. apply every stop rule: stop if any rule is true
     stop, records = False, []
     for step, (rule, options) in enumerate(STOP_RULES, start=1):
         options_text = " ".join(f"{name}={value}" for name, value in options.items()) or "none"
@@ -137,7 +130,7 @@ def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:
         records.append({"step": step, "rule": rule.__name__, "options": options_text, "stop": int(rule_stop)})
         stop = stop or rule_stop
 
-    # 4. output file
+    # 3. output file
     table_stop_general = pd.DataFrame([{"postprocess_job"          : postprocess_job,
                                         "previous_postprocess_job" : previous_postprocess_job or "none",
                                         "final_resolution"         : postprocess_current["final_resolution"],
