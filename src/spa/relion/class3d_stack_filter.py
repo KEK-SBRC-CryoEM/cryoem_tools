@@ -189,11 +189,11 @@ def run(class3d_job:str, this_job:str, gpu:str) -> str:
     logger.info("FILTERING STACK")
     # todo: rules given by cli argument
     FILTER_RULES = [
-            # (select_particles_worst_resolution, {}),
-            # (select_particles_smallest_class  , {}),
-            # (select_particles_low_resolution  , {"max_resolution": 15}), 
-            # (select_particles_low_fraction    , {"min_percent": 3}),
-            (select_particles_low_protein_likeness, {"min_score": 0}), # needs GPU;
+            # (select_particles_worst_resolution    , {}),
+            # (select_particles_smallest_class      , {}),
+            (select_particles_low_resolution      , {"max_resolution": 10}), 
+            (select_particles_low_fraction        , {"min_percent"   : 10}),
+            (select_particles_low_protein_likeness, {"min_score"     : 0.7}), # needs GPU;
             ]
 
     # 1. get particle stacks (class3d and initial model)
