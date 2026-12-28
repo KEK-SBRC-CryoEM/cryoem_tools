@@ -106,54 +106,6 @@ def get_particle_stacks(class3d_job:str) -> dict[str, str]:
 
     return particle_stacks
 
-##### Main #####
-def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:str) -> bool:
-    logger.info("CHECK STOP RULES")
-    # todo: rules given by cli argument
-    STOP_RULES = [(stop_reached_nyquist, {}),
-                  (stop_no_improvement , {"tolerance": 0.0})
-                 ]
-
-    # 1. read the final resolution and Nyquist of both PostProcess jobs
-    postprocess_current  = read_postprocess_information(postprocess_job)
-    postprocess_previous = read_postprocess_information(previous_postprocess_job) if previous_postprocess_job else None
-    previous_text = f"{postprocess_previous['final_resolution']:g} Å" if postprocess_previous is not None else "none"
-    logger.info(f"+ Final resolution {postprocess_current['final_resolution']:g} Å vs previous {previous_text}, with Nyquist at {postprocess_current['nyquist']:g} Å")
-
-    # 2. apply every stop rule: stop if any rule is true
-    stop, records = False, []
-    for step, (rule, options) in enumerate(STOP_RULES, start=1):
-        options_text = " ".join(f"{name}={value}" for name, value in options.items()) or "none"
-        logger.info(f"+ Checking stop rule {rule.__name__} with options: {options_text}")
-        rule_stop = bool(rule(postprocess_current, postprocess_previous, **options))
-        logger.info(f"+ + Stop? {'Yes' if rule_stop else 'No'}")
-        records.append({"step": step, "rule": rule.__name__, "options": options_text, "stop": int(rule_stop)})
-        stop = stop or rule_stop
-
-    # 3. output file
-    table_stop_general = pd.DataFrame([{"postprocess_job"          : postprocess_job,
-                                        "previous_postprocess_job" : previous_postprocess_job or "none",
-                                        "final_resolution"         : postprocess_current["final_resolution"],
-                                        "previous_final_resolution": postprocess_previous["final_resolution"] if postprocess_previous is not None else "none",
-                                        "nyquist"                  : postprocess_current["nyquist"],
-                                        "rules"                    : ",".join(rule.__name__ for rule, _ in STOP_RULES) or "none",
-                                        "stop"                     : int(stop)}])
-    table_stop_rules = pd.DataFrame(records, columns=["step", "rule", "options", "stop"])
-    utils.star.write_tables(this_job + STOP_DETAILS_STAR_FILE, {"stop_general": table_stop_general,
-                                                                "stop_rules"  : table_stop_rules})
-    return stop
-
-def keep_stack(class3d_job:str, this_job:str) -> str:
-    logger.info("Skipping stack filtering...")
-    particle_stacks = get_particle_stacks(class3d_job)
-    for output_file, stack in particle_stacks.items():
-        n_particles_total, _ = utils.star.filter_rows(input_filepath=stack, output_filepath=this_job+output_file,
-                                                      table="particles", label="rlnImageName", drop=set())
-        # logger.info(f"+ {n_particles_total} particles copied from {stack} to {this_job + output_file}")
-    utils.relion.write_output_nodes(this_job, {this_job + output_file: "ParticleGroupMetadata.star.relion" for output_file in particle_stacks})
-    logger.info("Done!")
-    return "SUCCESS"
-
 ##### Generated metrics #####
 def generate_protein_likeness(maps:pd.Series, output_directory:str, gpu:str) -> pd.Series:
     """
@@ -185,16 +137,90 @@ def generate_protein_likeness(maps:pd.Series, output_directory:str, gpu:str) -> 
 
     return scores.fillna(0)
 
-def run(class3d_job:str, this_job:str, gpu:str) -> str:
+##### Available rules #####
+# for --filter_rules and --stop_rules (rule name, function, parameters)
+# eg: --filter_rules: worst_resolution and low_resolution:10, low_protein_likeness:0.7
+# eg: --stop_rules: reached_nyquist, no_improvement
+FILTER_RULES = {"worst_resolution"    : (select_particles_worst_resolution    , None),
+                "smallest_class"      : (select_particles_smallest_class      , None),
+                "low_resolution"      : (select_particles_low_resolution      , "max_resolution"),
+                "low_fraction"        : (select_particles_low_fraction        , "min_percent"),
+                "low_protein_likeness": (select_particles_low_protein_likeness, "min_score")}
+STOP_RULES   = {"reached_nyquist"     : (stop_reached_nyquist                 , None),
+                "no_improvement"      : (stop_no_improvement                  , "tolerance")}
+
+def describe_rules(available_rules:dict) -> str:
+    return ", ".join(name if option is None else f"{name}=<{option}>" for name, (_, option) in available_rules.items())
+
+def parse_rule(text:str, available_rules:dict) -> tuple:
+    """Parse an input rule ("rule name" or  "rule name=threhsold")"""
+    name, _, number    = (part.strip() for part in text.partition("="))
+    rule, option       = available_rules.get(name, (None, None))
+    missing_threshold  = option is not None and number == ""
+    extra_threshold    = option is None and number != ""
+    if rule is None or missing_threshold or extra_threshold:
+        raise ValueError(f"'{text.strip()}' is not a valid rule, choose from: {describe_rules(available_rules)}")
+    return rule, {option: float(number)} if option else {}
+
+def parse_rules(text:str, available_rules:dict) -> list[tuple]:
+    """
+    Parse the input rules into a list of (step, rule, options). 
+    Example: worst_resolution and low_resolution=10, low_fraction=5
+        Step 1: worst_resolution and low_resolution=10
+        Step 2: low_fraction=5
+    """
+    steps = [[parse_rule(rule, available_rules) for rule in step.split(" and ")] for step in text.split(",")]
+    return [(number, rule, options) for number, step in enumerate(steps, start=1) for rule, options in step]
+
+##### Main #####
+def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:str, stop_rules:list[tuple]) -> bool:
+    logger.info("CHECK STOP RULES")
+
+    # 1. read the final resolution and Nyquist of both PostProcess jobs
+    postprocess_current  = read_postprocess_information(postprocess_job)
+    postprocess_previous = read_postprocess_information(previous_postprocess_job) if previous_postprocess_job else None
+    previous_text = f"{postprocess_previous['final_resolution']:g} Å" if postprocess_previous is not None else "none"
+    logger.info(f"+ Final resolution {postprocess_current['final_resolution']:g} Å vs previous {previous_text}, with Nyquist at {postprocess_current['nyquist']:g} Å")
+
+    # 2. apply every stop rule: stop if any rule is true
+    stop_steps, records = {}, []
+    for step, rule, options in stop_rules:
+        options_text = " ".join(f"{name}={value}" for name, value in options.items()) or "none"
+        logger.info(f"+ Checking stop rule {rule.__name__} with options: {options_text}")
+
+        rule_stop = bool(rule(postprocess_current, postprocess_previous, **options))
+        logger.info(f"+ + Stop? {'Yes' if rule_stop else 'No'}")
+        
+        records.append({"step": step, "rule": rule.__name__, "options": options_text, "stop": int(rule_stop)})
+        stop_steps[step] = stop_steps.get(step, True) and rule_stop # in a step, all rules need to be true to stop
+    stop = any(stop_steps.values()) # if any step is step=True, then stop
+
+    # 3. output file
+    table_stop_general = pd.DataFrame([{"postprocess_job"          : postprocess_job,
+                                        "previous_postprocess_job" : previous_postprocess_job or "none",
+                                        "final_resolution"         : postprocess_current["final_resolution"],
+                                        "previous_final_resolution": postprocess_previous["final_resolution"] if postprocess_previous is not None else "none",
+                                        "nyquist"                  : postprocess_current["nyquist"],
+                                        "rules"                    : ", ".join(table_stop_rules.groupby("step")["rule"].agg(" and ".join)),
+                                        "stop"                     : int(stop)}])
+    table_stop_rules = pd.DataFrame(records, columns=["step", "rule", "options", "stop"])
+    utils.star.write_tables(this_job + STOP_DETAILS_STAR_FILE, {"stop_general": table_stop_general,
+                                                                "stop_rules"  : table_stop_rules})
+    return stop
+
+def keep_stack(class3d_job:str, this_job:str) -> str:
+    logger.info("Skipping stack filtering...")
+    particle_stacks = get_particle_stacks(class3d_job)
+    for output_file, stack in particle_stacks.items():
+        n_particles_total, _ = utils.star.filter_rows(input_filepath=stack, output_filepath=this_job+output_file,
+                                                      table="particles", label="rlnImageName", drop=set())
+        # logger.info(f"+ {n_particles_total} particles copied from {stack} to {this_job + output_file}")
+    utils.relion.write_output_nodes(this_job, {this_job + output_file: "ParticleGroupMetadata.star.relion" for output_file in particle_stacks})
+    logger.info("Done!")
+    return "SUCCESS"
+
+def run(class3d_job:str, this_job:str, filter_rules:list[tuple], gpu:str) -> str:
     logger.info("FILTERING STACK")
-    # todo: rules given by cli argument
-    FILTER_RULES = [
-            # (select_particles_worst_resolution    , {}),
-            # (select_particles_smallest_class      , {}),
-            (select_particles_low_resolution      , {"max_resolution": 10}), 
-            (select_particles_low_fraction        , {"min_percent"   : 10}),
-            (select_particles_low_protein_likeness, {"min_score"     : 0.7}), # needs GPU;
-            ]
 
     # 1. get particle stacks (class3d and initial model)
     particle_stacks = get_particle_stacks(class3d_job)
@@ -210,7 +236,7 @@ def run(class3d_job:str, this_job:str, gpu:str) -> str:
     logger.info(f"+ Reading iteration {nr_iter} of {class3d_job}:\n" + table_stack_filter_classes.to_string())
 
     # 3. generate metrics that chosen rule require
-    needed_metrics = {GENERATED_METRICS.get(rule) for rule, _ in FILTER_RULES}
+    needed_metrics = {GENERATED_METRICS[rule] for _, rule, _ in filter_rules if rule in GENERATED_METRICS}
     if needed_metrics:
         logger.info(f"Additional metrics: {needed_metrics}")
     if "protein_likeness" in needed_metrics:
@@ -220,10 +246,10 @@ def run(class3d_job:str, this_job:str, gpu:str) -> str:
         logger.info("Protein likeness per class:\n" + table_stack_filter_classes["protein_likeness"].to_string())
 
     # 4. apply rules
-    classes_df   = table_stack_filter_classes[table_stack_filter_classes["n_particles"] > 0] # ignore empty classes
-    selected_any = pd.Series(False, index=particles_current_df.index)
-    records      = []
-    for step, (rule, options) in enumerate(FILTER_RULES, start=1):
+    classes_df     = table_stack_filter_classes[table_stack_filter_classes["n_particles"] > 0] # ignore empty classes
+    selected_steps = {}
+    records        = []
+    for step, rule, options in filter_rules: # iterate over rules; combine (AND) result of rules sharing the same step 
         options_text = " ".join(f"{name}={value}" for name, value in options.items()) or "none"
         logger.info(f"+ Applying rule {rule.__name__} with options: {options_text}")
 
@@ -245,7 +271,8 @@ def run(class3d_job:str, this_job:str, gpu:str) -> str:
         if selected_per_class.empty:
             logger.info(f"+ + 0 particles selected.")
 
-        selected_any |= selected
+        selected_steps[step] = selected_steps.get(step, True) & selected # AND on rules from the same step
+    selected_any = pd.DataFrame(selected_steps, index=particles_current_df.index).any(axis=1)
 
     # drop the particles any rule selected
     logger.info(f"+ Dropping selected particles...")
@@ -280,12 +307,12 @@ def run(class3d_job:str, this_job:str, gpu:str) -> str:
 
 
     # 6. output files
+    table_stack_filter_rules = pd.DataFrame(records, columns=["step", "rule", "options", "classes", "n_particles_to_drop"])
     table_stack_filter_general = pd.DataFrame([{"class3d_job"       : class3d_job,
                                                 "iteration"         : nr_iter,
-                                                "rules"             : ",".join(rule.__name__ for rule, _ in FILTER_RULES) or "none",
+                                                "rules"             : ", ".join(table_stack_filter_rules.groupby("step")["rule"].agg(" and ".join)) or "none",
                                                 "suggest_next_cycle": int(suggest_next_cycle)}])
     table_stack_filter_stacks = pd.DataFrame(stack_records, columns=["stack", "output", "n_particles_total", "n_particles_dropped", "n_particles_kept"])
-    table_stack_filter_rules = pd.DataFrame(records, columns=["step", "rule", "options", "classes", "n_particles_to_drop"])
     utils.star.write_tables(this_job + DETAILS_STAR_FILE, {"stack_filter_general": table_stack_filter_general,
                                                            "stack_filter_stacks" : table_stack_filter_stacks,
                                                            "stack_filter_classes": table_stack_filter_classes.reset_index(),
@@ -306,11 +333,14 @@ def run(class3d_job:str, this_job:str, gpu:str) -> str:
 if __name__ == "__main__":
     ### 1. CLI setup ###
     parser = argparse.ArgumentParser(description=("Filter a particle stack after a Class3D job.\n"), formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    parser.add_argument("--o", "--output-dir", type=str, required=True, help="The External job's folder: RELION passes External/jobNNN/")
-    parser.add_argument("--class3d_job",       type=str, required=True, help="The Class3D job folder, e.g. Class3D/jobNNN/")
+    parser.add_argument("--o", "--output-dir",        type=str, required=True, help="The External job's folder: RELION passes External/jobNNN/")
+    parser.add_argument("--class3d_job",              type=str, required=True, help="The Class3D job folder, e.g. Class3D/jobNNN/")
     parser.add_argument("--postprocess_job",          type=str, required=True, help="Current PostProcess job folder, e.g. PostProcess/jobNNN/")
     parser.add_argument("--previous_postprocess_job", type=str, nargs="?", const="", default="", help="Previous PostProcess job folder.") 
+    parser.add_argument("--filter_rules",             type=str, nargs="*", required=True, help=f"Filter rules, e.g. 'worst_resolution and low_resolution=10, low_fraction=5' (a comma means logical OR), or none. Available: {describe_rules(FILTER_RULES)}")
+    parser.add_argument("--stop_rules",               type=str, nargs="*", required=True, help=f"Stop rules, e.g. 'reached_nyquist, no_improvement=0' (a comma means logical OR). Available: {describe_rules(STOP_RULES)}")
     parser.add_argument("--gpu",                      type=str, nargs="?", const="0", default="0", help="GPU ids. Only for metrics that require GPU. (default: %(default)s)")
+
 
     try:
         args, _ = parser.parse_known_args() # RELION also passes --j; unknown options are ignored
@@ -336,10 +366,15 @@ if __name__ == "__main__":
         class3d_job              = utils.relion.assert_job_type(utils.relion.get_job_folder(args.class3d_job), "relion.class3d")
         postprocess_job          = utils.relion.assert_job_type(utils.relion.get_job_folder(args.postprocess_job), "relion.postprocess")
         previous_postprocess_job = utils.relion.assert_job_type(utils.relion.get_job_folder(args.previous_postprocess_job), "relion.postprocess") if args.previous_postprocess_job else None
-        if check_stop(postprocess_job, previous_postprocess_job, this_job):
+
+        filter_text  = " ".join(args.filter_rules)
+        filter_rules = [] if filter_text == "none" else parse_rules(filter_text, FILTER_RULES)
+        stop_rules   = parse_rules(" ".join(args.stop_rules), STOP_RULES)
+
+        if check_stop(postprocess_job, previous_postprocess_job, this_job, stop_rules):
             status = keep_stack(class3d_job, this_job)
         else:
-            status = run(class3d_job, this_job, args.gpu)
+            status = run(class3d_job, this_job, filter_rules, args.gpu)
     except Exception:
         traceback.print_exc()
         status = "FAILURE"
