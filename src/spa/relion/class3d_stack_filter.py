@@ -196,6 +196,7 @@ def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:
     stop = any(stop_steps.values()) # if any step is step=True, then stop
 
     # 3. output file
+    table_stop_rules = pd.DataFrame(records, columns=["step", "rule", "options", "stop"])
     table_stop_general = pd.DataFrame([{"postprocess_job"          : postprocess_job,
                                         "previous_postprocess_job" : previous_postprocess_job or "none",
                                         "final_resolution"         : postprocess_current["final_resolution"],
@@ -203,7 +204,6 @@ def check_stop(postprocess_job:str, previous_postprocess_job:str|None, this_job:
                                         "nyquist"                  : postprocess_current["nyquist"],
                                         "rules"                    : ", ".join(table_stop_rules.groupby("step")["rule"].agg(" and ".join)),
                                         "stop"                     : int(stop)}])
-    table_stop_rules = pd.DataFrame(records, columns=["step", "rule", "options", "stop"])
     utils.star.write_tables(this_job + STOP_DETAILS_STAR_FILE, {"stop_general": table_stop_general,
                                                                 "stop_rules"  : table_stop_rules})
     return stop
